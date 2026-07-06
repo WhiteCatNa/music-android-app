@@ -3,6 +3,7 @@ package com.example.freemusic.search
 import com.example.freemusic.data.LocalMusicRepository
 import com.example.freemusic.domain.MusicRepository
 import com.example.freemusic.domain.SearchState
+import com.example.freemusic.domain.Track
 
 enum class SearchSource {
     ALL,
@@ -12,20 +13,25 @@ enum class SearchSource {
 
 class SearchController(
     private val repository: MusicRepository,
-    private val localMusicRepository: LocalMusicRepository
+    private val localSearch: suspend (String) -> List<Track> = { emptyList() }
 ) {
+    constructor(
+        repository: MusicRepository,
+        localMusicRepository: LocalMusicRepository
+    ) : this(repository, { query -> localMusicRepository.searchTracks(query) })
+
     suspend fun search(query: String, source: SearchSource, localEnabled: Boolean): SearchState {
         val trimmed = query.trim()
         val results = when (source) {
             SearchSource.ALL -> {
                 val online = repository.searchTracks(trimmed)
-                val local = if (localEnabled) localMusicRepository.searchTracks(trimmed) else emptyList()
+                val local = if (localEnabled) localSearch(trimmed) else emptyList()
                 online + local
             }
 
             SearchSource.ONLINE -> repository.searchTracks(trimmed)
             SearchSource.LOCAL -> if (localEnabled) {
-                localMusicRepository.searchTracks(trimmed)
+                localSearch(trimmed)
             } else {
                 emptyList()
             }
@@ -36,4 +42,7 @@ class SearchController(
             SearchState.Results(results)
         }
     }
+
+    suspend fun search(query: String): SearchState =
+        search(query = query, source = SearchSource.ONLINE, localEnabled = false)
 }

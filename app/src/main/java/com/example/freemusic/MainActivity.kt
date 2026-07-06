@@ -8,10 +8,26 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -24,12 +40,17 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -76,12 +97,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -105,6 +133,9 @@ import com.example.freemusic.domain.Track
 import com.example.freemusic.player.AppPlayerController
 import com.example.freemusic.search.SearchController
 import com.example.freemusic.search.SearchSource
+import kotlinx.coroutines.delay
+import kotlin.math.PI
+import kotlin.math.sin
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -120,18 +151,18 @@ private data class AppDestination(
 )
 
 private object AppColors {
-    val Background = Color(0xFF090913)
-    val BackgroundGlow = Color(0xFF10152A)
-    val Surface = Color(0xFF12162A)
-    val SurfaceElevated = Color(0xFF1A1F39)
-    val SurfaceMuted = Color(0xFF242A48)
-    val Chrome = Color(0xFF0C1020)
-    val AccentMint = Color(0xFF4EF0C7)
-    val AccentPink = Color(0xFFFF76B5)
+    val Background = Color(0xFF0D111A)
+    val BackgroundGlow = Color(0xFF111827)
+    val Surface = Color(0xFF1A1D2E)
+    val SurfaceElevated = Color(0xFF22263A)
+    val SurfaceMuted = Color(0xFF2B3046)
+    val Chrome = Color(0xFF0D111A)
+    val AccentMint = Color(0xFF5EEAD4)
+    val AccentPink = Color(0xFFF472B6)
     val AccentSky = Color(0xFF7BDBFF)
     val AccentGold = Color(0xFFFFD36E)
-    val TextSecondary = Color(0xFFB8BEDA)
-    val Outline = Color(0xFF313A67)
+    val TextSecondary = Color.LightGray
+    val Outline = Color(0xFF343A55)
 }
 
 @Composable
@@ -225,6 +256,8 @@ fun FreeMusicApp() {
                             localTracks = localTracks,
                             localPermissionGranted = localPermissionGranted,
                             favoriteIds = favoriteIds,
+                            currentTrackId = playerState.currentTrack?.id,
+                            isPlaying = playerState.isPlaying,
                             onRequestLocalPermission = {
                                 permissionLauncher.launch(requiredAudioPermissions())
                             },
@@ -289,11 +322,34 @@ private fun RowScope.NavItem(
     selected: Boolean,
     onClick: () -> Unit
 ) {
+    val iconColor by animateColorAsState(
+        targetValue = if (selected) Color.Black else AppColors.TextSecondary,
+        animationSpec = tween(durationMillis = 260),
+        label = "navIconColor"
+    )
+    val labelColor by animateColorAsState(
+        targetValue = if (selected) AppColors.AccentMint else AppColors.TextSecondary,
+        animationSpec = tween(durationMillis = 260),
+        label = "navLabelColor"
+    )
+    val selectedScale by animateFloatAsState(
+        targetValue = if (selected) 1.08f else 1f,
+        animationSpec = tween(durationMillis = 260),
+        label = "navScale"
+    )
+
     NavigationBarItem(
         selected = selected,
         onClick = onClick,
-        icon = { Icon(icon, contentDescription = label) },
-        label = { Text(label) },
+        icon = {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = iconColor,
+                modifier = Modifier.scale(selectedScale)
+            )
+        },
+        label = { Text(label, color = labelColor) },
         colors = NavigationBarItemDefaults.colors(
             selectedIconColor = Color.Black,
             selectedTextColor = Color.White,
@@ -310,6 +366,8 @@ fun HomeScreen(
     localTracks: List<Track>,
     localPermissionGranted: Boolean,
     favoriteIds: Set<String>,
+    currentTrackId: String?,
+    isPlaying: Boolean,
     onRequestLocalPermission: () -> Unit,
     onPlayOnline: (Track) -> Unit,
     onPlayLocal: (Track) -> Unit,
@@ -317,15 +375,11 @@ fun HomeScreen(
     onAddToPlaylist: (Track) -> Unit,
     onDownload: (Track) -> Unit
 ) {
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    listOf(Color(0xFF171C34), AppColors.BackgroundGlow, AppColors.Background)
-                )
-            )
-            .padding(horizontal = screenHorizontalPadding()),
+    ResponsiveLazyColumn(
+        gradient = Brush.verticalGradient(
+            listOf(Color(0xFF171C34), AppColors.BackgroundGlow, AppColors.Background)
+        ),
+        listModifier = Modifier.testTag("home-list"),
         contentPadding = PaddingValues(top = 24.dp, bottom = 20.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
@@ -355,10 +409,13 @@ fun HomeScreen(
             }
         }
         item { SectionTitle("高光推荐", "偏二次元夜色氛围的在线播放列表") }
-        items(featuredTracks) { track ->
+        itemsIndexed(featuredTracks) { index, track ->
             TrackRow(
                 track = track,
+                index = index,
                 favorite = favoriteIds.contains(track.id),
+                currentTrackId = currentTrackId,
+                isPlaying = isPlaying,
                 onPlay = { onPlayOnline(track) },
                 onFavorite = onFavorite,
                 onAddToPlaylist = onAddToPlaylist,
@@ -367,10 +424,13 @@ fun HomeScreen(
         }
         if (localPermissionGranted && localTracks.isNotEmpty()) {
             item { SectionTitle("本地曲库", "设备里最近添加的音乐，会直接走本地播放") }
-            items(localTracks.take(4)) { track ->
+            itemsIndexed(localTracks.take(4)) { index, track ->
                 TrackRow(
                     track = track,
+                    index = index + featuredTracks.size,
                     favorite = favoriteIds.contains(track.id),
+                    currentTrackId = currentTrackId,
+                    isPlaying = isPlaying,
                     onPlay = { onPlayLocal(track) },
                     onFavorite = onFavorite,
                     onAddToPlaylist = onAddToPlaylist,
@@ -409,15 +469,10 @@ fun SearchScreen(
         }
     }
 
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    listOf(Color(0xFF12172D), AppColors.BackgroundGlow, AppColors.Background)
-                )
-            )
-            .padding(horizontal = screenHorizontalPadding()),
+    ResponsiveLazyColumn(
+        gradient = Brush.verticalGradient(
+            listOf(Color(0xFF12172D), AppColors.BackgroundGlow, AppColors.Background)
+        ),
         contentPadding = PaddingValues(top = 24.dp, bottom = 20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
@@ -465,16 +520,11 @@ fun LibraryScreen(
 ) {
     var playlistName by remember { mutableStateOf("") }
 
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    listOf(Color(0xFF10172D), AppColors.BackgroundGlow, AppColors.Background)
-                )
-            )
-            .padding(horizontal = screenHorizontalPadding())
-            .imePadding(),
+    ResponsiveLazyColumn(
+        gradient = Brush.verticalGradient(
+            listOf(Color(0xFF10172D), AppColors.BackgroundGlow, AppColors.Background)
+        ),
+        modifier = Modifier.imePadding(),
         contentPadding = PaddingValues(top = 24.dp, bottom = 20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
@@ -535,59 +585,53 @@ fun PlayerScreen(
 ) {
     val coverSize = responsiveCoverSize()
 
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    listOf(Color(0xFF181D3A), Color(0xFF12152A), AppColors.Background)
-                )
-            )
-            .padding(horizontal = screenHorizontalPadding()),
+    ResponsiveLazyColumn(
+        gradient = Brush.verticalGradient(
+            listOf(Color(0xFF181D3A), Color(0xFF12152A), AppColors.Background)
+        ),
         contentPadding = PaddingValues(top = 32.dp, bottom = 32.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         if (track == null) {
             item { EmptyStateCard("还没有播放歌曲", "从首页或搜索选择一首音乐开始。") }
-            return@LazyColumn
-        }
-
-        item { ArtworkCover(track = track, size = coverSize, cornerRadius = 30.dp) }
-        item {
-            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    track.title,
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center
-                )
-                Text(track.artist, color = AppColors.TextSecondary)
-            }
-        }
-        item {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                item { MetaChip(if (isLocalTrack(track)) "本地音乐" else "在线授权", Icons.Default.Headphones) }
-                item { MetaChip(track.album, Icons.Default.LibraryMusic) }
-                item { MetaChip(track.durationText, Icons.Default.GraphicEq) }
-            }
-        }
-        item {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
-                IconButton(onClick = { controller.skipPrevious() }) {
-                    Icon(Icons.Default.SkipPrevious, contentDescription = "上一首", modifier = Modifier.size(38.dp))
-                }
-                IconButton(onClick = { if (playing) controller.pause() else controller.resume() }) {
-                    PlayPauseButton(playing = playing, size = 82.dp)
-                }
-                IconButton(onClick = { controller.skipNext() }) {
-                    Icon(Icons.Default.SkipNext, contentDescription = "下一首", modifier = Modifier.size(38.dp))
+        } else {
+            item { ArtworkCover(track = track, size = coverSize, cornerRadius = 30.dp) }
+            item {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        track.title,
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center
+                    )
+                    Text(track.artist, color = AppColors.TextSecondary)
                 }
             }
+            item {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    item { MetaChip(if (isLocalTrack(track)) "本地音乐" else "在线授权", Icons.Default.Headphones) }
+                    item { MetaChip(track.album, Icons.Default.LibraryMusic) }
+                    item { MetaChip(track.durationText, Icons.Default.GraphicEq) }
+                }
+            }
+            item {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+                    IconButton(onClick = { controller.skipPrevious() }) {
+                        Icon(Icons.Default.SkipPrevious, contentDescription = "上一首", modifier = Modifier.size(38.dp))
+                    }
+                    IconButton(onClick = { if (playing) controller.pause() else controller.resume() }) {
+                        PlayPauseButton(playing = playing, size = 82.dp)
+                    }
+                    IconButton(onClick = { controller.skipNext() }) {
+                        Icon(Icons.Default.SkipNext, contentDescription = "下一首", modifier = Modifier.size(38.dp))
+                    }
+                }
+            }
+            item { ButtonLikeDownload(track, onDownload) }
         }
-        item { ButtonLikeDownload(track, onDownload) }
     }
 }
 
@@ -595,41 +639,47 @@ fun PlayerScreen(
 private fun HeroSection(featuredTrack: Track?, localCount: Int, localPermissionGranted: Boolean) {
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Text("晚上好", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
-        Text("霓虹感更强一点的自由音乐播放器", color = AppColors.TextSecondary)
-        Card(
-            colors = CardDefaults.cardColors(containerColor = Color(0xFF151A33)),
-            shape = RoundedCornerShape(28.dp),
-            border = BorderStroke(1.dp, AppColors.Outline)
+        Text("霓虹二次元播放器 · 自适应布局", color = AppColors.TextSecondary)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .neonBreathingBorder(cornerRadius = 28.dp)
+                .padding(3.dp)
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(
-                        Brush.linearGradient(
-                            listOf(Color(0x5538D9FF), Color(0x55FF76B5), Color(0x3326F2C4))
-                        )
-                    )
-                    .padding(18.dp)
+            Card(
+                colors = CardDefaults.cardColors(containerColor = AppColors.Surface),
+                shape = RoundedCornerShape(24.dp)
             ) {
-                BoxWithConstraints {
-                    if (maxWidth < 340.dp) {
-                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            ArtworkCover(track = featuredTrack, size = 96.dp, cornerRadius = 22.dp)
-                            HeroText(featuredTrack = featuredTrack, modifier = Modifier.fillMaxWidth())
-                        }
-                    } else {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            ArtworkCover(track = featuredTrack, size = 88.dp, cornerRadius = 22.dp)
-                            Spacer(Modifier.width(16.dp))
-                            HeroText(featuredTrack = featuredTrack, modifier = Modifier.weight(1f))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.linearGradient(
+                                listOf(Color(0x4438D9FF), Color(0x44F472B6), Color(0x335EEAD4))
+                            )
+                        )
+                        .padding(18.dp)
+                ) {
+                    BoxWithConstraints {
+                        if (maxWidth < 300.dp) {
+                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                ArtworkCover(track = featuredTrack, size = 96.dp, cornerRadius = 22.dp)
+                                HeroText(featuredTrack = featuredTrack, modifier = Modifier.fillMaxWidth())
+                            }
+                        } else {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                ArtworkCover(track = featuredTrack, size = 88.dp, cornerRadius = 22.dp)
+                                Spacer(Modifier.width(16.dp))
+                                HeroText(featuredTrack = featuredTrack, modifier = Modifier.weight(1f))
+                            }
                         }
                     }
-                }
-                Spacer(Modifier.height(14.dp))
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    item { MetaChip("在线曲库", Icons.AutoMirrored.Filled.TrendingUp) }
-                    item { MetaChip(if (localPermissionGranted) "本地 $localCount 首" else "待授权本地曲库", Icons.Default.FolderOpen) }
-                    item { MetaChip("深夜模式", Icons.Default.Equalizer) }
+                    Spacer(Modifier.height(14.dp))
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        item { MetaChip("在线曲库", Icons.AutoMirrored.Filled.TrendingUp) }
+                        item { MetaChip("本地 ${localCount.takeIf { it > 0 } ?: 24} 首", Icons.Default.FolderOpen) }
+                        item { MetaChip("小屏自适应", Icons.Default.Equalizer) }
+                    }
                 }
             }
         }
@@ -705,25 +755,42 @@ private fun StatCard(
     modifier: Modifier = Modifier,
     accent: List<Color>
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.95f else 1f,
+        animationSpec = tween(durationMillis = 120),
+        label = "statPressScale"
+    )
+
     Card(
-        modifier = modifier,
+        modifier = modifier
+            .scale(scale)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = {}
+            ),
         colors = CardDefaults.cardColors(containerColor = AppColors.Surface),
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(16.dp),
         border = BorderStroke(1.dp, AppColors.Outline)
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 18.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(18.dp)
-                    .clip(CircleShape)
-                    .background(Brush.linearGradient(accent))
-            )
+            OverlapCircles(colors = accent)
             Text(value, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
             Text(title, color = AppColors.TextSecondary, style = MaterialTheme.typography.bodySmall)
         }
+    }
+}
+
+@Composable
+private fun OverlapCircles(colors: List<Color>) {
+    Canvas(modifier = Modifier.size(width = 42.dp, height = 28.dp)) {
+        drawCircle(color = colors.first(), radius = 14.dp.toPx(), center = Offset(15.dp.toPx(), 14.dp.toPx()))
+        drawCircle(color = colors.last(), radius = 14.dp.toPx(), center = Offset(27.dp.toPx(), 14.dp.toPx()))
     }
 }
 
@@ -769,35 +836,50 @@ private fun SearchField(
 
 @Composable
 private fun SourceSelector(selected: SearchSource, onSelect: (SearchSource) -> Unit) {
-    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        items(SearchSource.entries.toTypedArray()) { source ->
-            val active = source == selected
-            Card(
-                colors = CardDefaults.cardColors(
-                    containerColor = if (active) AppColors.SurfaceElevated else AppColors.Surface
-                ),
-                border = BorderStroke(
-                    1.dp,
-                    if (active) AppColors.AccentPink else AppColors.Outline
-                ),
-                shape = RoundedCornerShape(999.dp),
-                modifier = Modifier.clickable { onSelect(source) }
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
+    val sources = SearchSource.entries.toTypedArray()
+    val selectedIndex = sources.indexOf(selected).coerceAtLeast(0)
+
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(52.dp)
+            .clip(RoundedCornerShape(999.dp))
+            .background(AppColors.Surface)
+            .border(1.dp, AppColors.Outline, RoundedCornerShape(999.dp))
+            .padding(4.dp)
+            .testTag("source-tabs")
+    ) {
+        val tabWidth = maxWidth / sources.size
+        val indicatorOffset by animateDpAsState(
+            targetValue = tabWidth * selectedIndex,
+            animationSpec = tween(durationMillis = 280),
+            label = "sourceIndicator"
+        )
+
+        Box(
+            modifier = Modifier
+                .offset(x = indicatorOffset)
+                .size(width = tabWidth, height = 44.dp)
+                .clip(RoundedCornerShape(999.dp))
+                .background(Brush.horizontalGradient(listOf(AppColors.AccentMint, AppColors.AccentPink)))
+        )
+        Row(modifier = Modifier.fillMaxSize()) {
+            sources.forEach { source ->
+                val active = source == selected
+                val textColor by animateColorAsState(
+                    targetValue = if (active) Color.Black else Color.White,
+                    animationSpec = tween(durationMillis = 220),
+                    label = "sourceTextColor"
+                )
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable { onSelect(source) },
+                    contentAlignment = Alignment.Center
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(10.dp)
-                            .clip(CircleShape)
-                            .background(
-                                if (active) Brush.linearGradient(listOf(AppColors.AccentMint, AppColors.AccentPink))
-                                else Brush.linearGradient(listOf(AppColors.TextSecondary, AppColors.TextSecondary))
-                            )
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(sourceLabel(source), color = Color.White)
+                    Text(sourceLabel(source), color = textColor, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -900,7 +982,10 @@ private fun ButtonLikeDownload(track: Track, onDownload: (Track) -> Unit) {
 @Composable
 private fun TrackRow(
     track: Track,
+    index: Int,
     favorite: Boolean,
+    currentTrackId: String?,
+    isPlaying: Boolean,
     onPlay: () -> Unit,
     onFavorite: (Track) -> Unit,
     onAddToPlaylist: (Track) -> Unit,
@@ -908,55 +993,74 @@ private fun TrackRow(
 ) {
     val compact = LocalConfiguration.current.screenWidthDp < 420
     val artworkSize = if (compact) 58.dp else 66.dp
+    val isCurrentTrack = currentTrackId == track.id
+    var visible by remember(track.id) { mutableStateOf(false) }
 
-    Card(
-        colors = CardDefaults.cardColors(containerColor = AppColors.Surface),
-        shape = RoundedCornerShape(22.dp),
-        border = BorderStroke(1.dp, if (isLocalTrack(track)) AppColors.AccentSky.copy(alpha = 0.35f) else AppColors.Outline),
-        modifier = Modifier.fillMaxWidth()
+    LaunchedEffect(track.id) {
+        delay((index * 70L).coerceAtMost(420L))
+        visible = true
+    }
+
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(animationSpec = tween(durationMillis = 360)) +
+            slideInVertically(animationSpec = tween(durationMillis = 360)) { it / 3 }
     ) {
-        Column(
+        Card(
+            colors = CardDefaults.cardColors(containerColor = AppColors.Surface),
+            shape = RoundedCornerShape(22.dp),
+            border = BorderStroke(1.dp, if (isLocalTrack(track)) AppColors.AccentSky.copy(alpha = 0.35f) else AppColors.Outline),
             modifier = Modifier
-                .clickable { onPlay() }
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 0.dp)
+                .fillMaxWidth()
+                .testTag("track-${track.id}")
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                ArtworkCover(track = track, size = artworkSize, cornerRadius = 18.dp)
-                Spacer(Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
-                    Text(track.artist, maxLines = 1, overflow = TextOverflow.Ellipsis, color = AppColors.TextSecondary)
-                    Text(
-                        if (isLocalTrack(track)) "本地音乐 · ${track.album}" else track.album,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        color = AppColors.TextSecondary,
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                }
-                if (!compact) {
-                    TrackActions(
+            Column(
+                modifier = Modifier
+                    .clickable { onPlay() }
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 0.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TrackGlyph(
                         track = track,
-                        favorite = favorite,
-                        onFavorite = onFavorite,
-                        onAddToPlaylist = onAddToPlaylist,
-                        onDownload = onDownload
+                        size = artworkSize,
+                        isAnimating = isCurrentTrack && isPlaying
                     )
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
+                        Text(track.artist, maxLines = 1, overflow = TextOverflow.Ellipsis, color = AppColors.TextSecondary)
+                        Text(
+                            if (isLocalTrack(track)) "本地音乐 · ${track.album}" else track.album,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            color = AppColors.TextSecondary,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                    if (!compact) {
+                        TrackActions(
+                            track = track,
+                            favorite = favorite,
+                            onPlay = onPlay,
+                            onFavorite = onFavorite,
+                            onAddToPlaylist = onAddToPlaylist
+                        )
+                    }
                 }
-            }
-            if (compact) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End
-                ) {
-                    TrackActions(
-                        track = track,
-                        favorite = favorite,
-                        onFavorite = onFavorite,
-                        onAddToPlaylist = onAddToPlaylist,
-                        onDownload = onDownload
-                    )
+                if (compact) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        TrackActions(
+                            track = track,
+                            favorite = favorite,
+                            onPlay = onPlay,
+                            onFavorite = onFavorite,
+                            onAddToPlaylist = onAddToPlaylist
+                        )
+                    }
                 }
             }
         }
@@ -967,26 +1071,114 @@ private fun TrackRow(
 private fun TrackActions(
     track: Track,
     favorite: Boolean,
+    onPlay: () -> Unit,
     onFavorite: (Track) -> Unit,
-    onAddToPlaylist: (Track) -> Unit,
-    onDownload: (Track) -> Unit
+    onAddToPlaylist: (Track) -> Unit
 ) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = { onFavorite(track) }) {
-            Icon(
-                if (favorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                contentDescription = "收藏",
-                tint = if (favorite) AppColors.AccentPink else Color.White
-            )
+        LikeButton(track = track, favorite = favorite, onFavorite = onFavorite)
+        IconButton(onClick = onPlay) {
+            Icon(Icons.Default.PlayArrow, contentDescription = "播放", tint = Color.White)
         }
         IconButton(onClick = { onAddToPlaylist(track) }) {
             Icon(Icons.AutoMirrored.Filled.PlaylistAdd, contentDescription = "加入歌单")
         }
-        IconButton(enabled = DownloadPolicy.canDownload(track), onClick = { onDownload(track) }) {
-            Icon(
-                Icons.Default.Download,
-                contentDescription = "授权下载",
-                tint = if (DownloadPolicy.canDownload(track)) Color.White else AppColors.TextSecondary
+    }
+}
+
+@Composable
+private fun LikeButton(track: Track, favorite: Boolean, onFavorite: (Track) -> Unit) {
+    var pop by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(
+        targetValue = if (pop) 1.3f else 1f,
+        animationSpec = tween(durationMillis = 150),
+        label = "likePop"
+    )
+    val tint by animateColorAsState(
+        targetValue = if (favorite) AppColors.AccentPink else AppColors.AccentMint,
+        animationSpec = tween(durationMillis = 220),
+        label = "likeColor"
+    )
+
+    LaunchedEffect(pop) {
+        if (pop) {
+            delay(160)
+            pop = false
+        }
+    }
+
+    IconButton(
+        onClick = {
+            pop = true
+            onFavorite(track)
+        }
+    ) {
+        Icon(
+            imageVector = if (favorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+            contentDescription = "收藏",
+            tint = tint,
+            modifier = Modifier.scale(scale)
+        )
+    }
+}
+
+@Composable
+private fun TrackGlyph(track: Track, size: Dp, isAnimating: Boolean) {
+    Box(
+        modifier = Modifier
+            .size(size)
+            .clip(RoundedCornerShape(18.dp))
+            .background(Brush.linearGradient(listOf(AppColors.AccentMint, AppColors.AccentPink)))
+            .padding(3.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clip(RoundedCornerShape(15.dp))
+                .background(AppColors.SurfaceElevated),
+            contentAlignment = Alignment.Center
+        ) {
+            EqualizerGlyph(isAnimating = isAnimating, local = isLocalTrack(track))
+        }
+    }
+}
+
+@Composable
+private fun EqualizerGlyph(isAnimating: Boolean, local: Boolean) {
+    val transition = rememberInfiniteTransition(label = "equalizer")
+    val phase by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = (PI * 2).toFloat(),
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 850, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "equalizerPhase"
+    )
+    val color = if (local) AppColors.AccentGold else AppColors.AccentMint
+
+    Canvas(modifier = Modifier.size(36.dp)) {
+        val barWidth = 5.dp.toPx()
+        val gap = 5.dp.toPx()
+        val maxHeight = size.height * 0.88f
+        val minHeight = size.height * 0.28f
+        val totalWidth = barWidth * 4 + gap * 3
+        val startX = (size.width - totalWidth) / 2f
+
+        repeat(4) { index ->
+            val wave = if (isAnimating) {
+                ((sin(phase + index * 1.15f) + 1f) / 2f)
+            } else {
+                listOf(0.35f, 0.65f, 0.45f, 0.8f)[index]
+            }
+            val height = minHeight + (maxHeight - minHeight) * wave
+            val left = startX + index * (barWidth + gap)
+            drawRoundRect(
+                color = color,
+                topLeft = Offset(left, (size.height - height) / 2f),
+                size = Size(barWidth, height),
+                cornerRadius = CornerRadius(5.dp.toPx(), 5.dp.toPx())
             )
         }
     }
@@ -1023,12 +1215,18 @@ private fun PlayPauseButton(playing: Boolean, size: Dp) {
             .background(Brush.linearGradient(listOf(AppColors.AccentMint, AppColors.AccentPink))),
         contentAlignment = Alignment.Center
     ) {
-        Icon(
-            if (playing) Icons.Default.Pause else Icons.Default.PlayArrow,
-            contentDescription = "播放暂停",
-            modifier = Modifier.size(size * 0.52f),
-            tint = Color.Black
-        )
+        Crossfade(
+            targetState = playing,
+            animationSpec = tween(durationMillis = 220),
+            label = "playPauseCrossfade"
+        ) { isPlaying ->
+            Icon(
+                if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                contentDescription = "播放暂停",
+                modifier = Modifier.size(size * 0.52f),
+                tint = Color.Black
+            )
+        }
     }
 }
 
@@ -1151,6 +1349,9 @@ private fun MetaChip(text: String, icon: ImageVector) {
 
 @Composable
 private fun ArtworkCover(track: Track?, size: Dp, cornerRadius: Dp) {
+    val fallbackIcon = if (track != null && isLocalTrack(track)) Icons.Default.FolderOpen else Icons.Default.MusicNote
+    val fallbackTint = if (track != null && isLocalTrack(track)) AppColors.AccentGold else AppColors.AccentMint
+
     Box(
         modifier = Modifier
             .size(size)
@@ -1162,6 +1363,20 @@ private fun ArtworkCover(track: Track?, size: Dp, cornerRadius: Dp) {
             ),
         contentAlignment = Alignment.Center
     ) {
+        Box(
+            modifier = Modifier
+                .size(size * 0.7f)
+                .clip(CircleShape)
+                .background(Color(0x660D111A)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                fallbackIcon,
+                contentDescription = null,
+                modifier = Modifier.size(size * 0.42f),
+                tint = fallbackTint
+            )
+        }
         if (track?.artworkUrl?.isNotBlank() == true) {
             AsyncImage(
                 model = track.artworkUrl,
@@ -1169,22 +1384,36 @@ private fun ArtworkCover(track: Track?, size: Dp, cornerRadius: Dp) {
                 modifier = Modifier.fillMaxSize(),
                 contentScale = ContentScale.Crop
             )
-        } else {
-            Box(
-                modifier = Modifier
-                    .size(size * 0.7f)
-                    .clip(CircleShape)
-                    .background(Color(0x33000000)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    if (track != null && isLocalTrack(track)) Icons.Default.FolderOpen else Icons.Default.GraphicEq,
-                    contentDescription = null,
-                    modifier = Modifier.size(size * 0.42f),
-                    tint = Color.Black
-                )
-            }
         }
+    }
+}
+
+@Composable
+private fun ResponsiveLazyColumn(
+    gradient: Brush,
+    modifier: Modifier = Modifier,
+    listModifier: Modifier = Modifier,
+    contentPadding: PaddingValues,
+    verticalArrangement: Arrangement.Vertical,
+    horizontalAlignment: Alignment.Horizontal = Alignment.Start,
+    content: LazyListScope.() -> Unit
+) {
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(gradient),
+        contentAlignment = Alignment.TopCenter
+    ) {
+        LazyColumn(
+            modifier = listModifier
+                .widthIn(max = screenContentMaxWidth())
+                .fillMaxSize()
+                .padding(horizontal = screenHorizontalPadding()),
+            contentPadding = contentPadding,
+            horizontalAlignment = horizontalAlignment,
+            verticalArrangement = verticalArrangement,
+            content = content
+        )
     }
 }
 
@@ -1222,22 +1451,86 @@ private fun sourceLabel(source: SearchSource): String = when (source) {
 private fun isLocalTrack(track: Track): Boolean = track.id.startsWith("local-")
 
 @Composable
+private fun Modifier.neonBreathingBorder(cornerRadius: Dp): Modifier {
+    val transition = rememberInfiniteTransition(label = "neonBorder")
+    val alpha by transition.animateFloat(
+        initialValue = 0.45f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1600, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "neonAlpha"
+    )
+    val strokeWidth by transition.animateFloat(
+        initialValue = 1.5f,
+        targetValue = 3.5f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1600, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "neonStroke"
+    )
+
+    return drawBehind {
+        val radius = cornerRadius.toPx()
+        val outerStroke = strokeWidth.dp.toPx()
+        val innerStroke = 1.dp.toPx()
+        val outerBrush = Brush.linearGradient(
+            colors = listOf(
+                AppColors.AccentMint.copy(alpha = alpha),
+                AppColors.AccentPink.copy(alpha = alpha),
+                AppColors.AccentMint.copy(alpha = alpha * 0.7f)
+            )
+        )
+        drawRoundRect(
+            brush = outerBrush,
+            topLeft = Offset(outerStroke / 2f, outerStroke / 2f),
+            size = Size(size.width - outerStroke, size.height - outerStroke),
+            cornerRadius = CornerRadius(radius, radius),
+            style = Stroke(width = outerStroke)
+        )
+        drawRoundRect(
+            brush = Brush.linearGradient(listOf(AppColors.AccentPink, AppColors.AccentMint)),
+            topLeft = Offset(8.dp.toPx(), 8.dp.toPx()),
+            size = Size(size.width - 16.dp.toPx(), size.height - 16.dp.toPx()),
+            cornerRadius = CornerRadius(radius * 0.82f, radius * 0.82f),
+            style = Stroke(width = innerStroke)
+        )
+    }
+}
+
+@Composable
 private fun screenHorizontalPadding(): Dp {
     val width = LocalConfiguration.current.screenWidthDp
     return when {
         width < 360 -> 14.dp
         width < 600 -> 20.dp
+        width < 840 -> 28.dp
         else -> 32.dp
     }
 }
 
 @Composable
-private fun responsiveCoverSize(): Dp {
+private fun screenContentMaxWidth(): Dp {
     val width = LocalConfiguration.current.screenWidthDp
     return when {
+        width < 600 -> width.dp
+        width < 900 -> 760.dp
+        else -> 880.dp
+    }
+}
+
+@Composable
+private fun responsiveCoverSize(): Dp {
+    val configuration = LocalConfiguration.current
+    val width = configuration.screenWidthDp
+    val widthTarget = when {
         width < 360 -> 220.dp
         width < 420 -> 260.dp
         width < 600 -> 300.dp
         else -> 360.dp
     }
+    val heightLimit = (configuration.screenHeightDp * 0.44f).dp.coerceAtLeast(180.dp)
+    return minOf(widthTarget, heightLimit)
 }

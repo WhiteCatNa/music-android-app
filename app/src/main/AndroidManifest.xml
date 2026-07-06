@@ -7,8 +7,9 @@
 
     <application
         android:allowBackup="true"
-        android:icon="@drawable/ic_music_note"
+        android:icon="@mipmap/ic_launcher"
         android:label="自由乐库"
+        android:roundIcon="@mipmap/ic_launcher_round"
         android:theme="@style/AppTheme"
         android:usesCleartextTraffic="false">
         <activity

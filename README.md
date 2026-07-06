@@ -2,19 +2,30 @@
 
 一个 Spotify 风格的 Android 音乐 MVP，界面为中文，音乐来源限定为免费授权或公开授权来源。项目不会抓取、破解、绕过付费墙或下载未授权音频。
 
+![应用预览](freemusic-anime-responsive-preview.png)
+
 ## 功能
 
 - 首页推荐免费授权曲目
-- 搜索歌曲、艺人、专辑
+- 搜索歌曲、艺人、专辑，并支持授权后搜索设备本地音乐
 - Media3 ExoPlayer 在线播放
 - 迷你播放器和完整播放页
 - 本地收藏与歌单数据持久化
 - 仅对 `downloadAllowed=true` 且存在 `downloadUrl` 的曲目开放离线下载
+- 深色霓虹二次元风格 UI、自适应布局、动画高亮和自适应启动图标
+
+## APK
+
+当前调试包在仓库根目录：
+
+```text
+freemusic-anime-responsive-debug.apk
+```
 
 ## 构建
 
 ```bash
-JAVA_HOME=/Users/jiangzhiwei/.local/jdk-17.0.18+8/Contents/Home ./gradlew testDebugUnitTest assembleDebug
+./gradlew testDebugUnitTest assembleDebug
 ```
 
 APK 输出位置：
