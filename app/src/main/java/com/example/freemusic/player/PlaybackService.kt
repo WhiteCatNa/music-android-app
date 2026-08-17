@@ -1,0 +1,83 @@
+package com.example.freemusic.player
+
+import android.app.PendingIntent
+import android.content.Intent
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.session.MediaSession
+import androidx.media3.session.MediaSessionService
+import com.example.freemusic.MainActivity
+import dagger.hilt.android.AndroidEntryPoint
+
+/**
+ * 承载播放器的前台服务。把 ExoPlayer 从 Activity 里搬出来之后，
+ * 后台/锁屏播放、通知栏控制、耳机线控、蓝牙与车机元数据才能正常工作，
+ * 旋转屏幕也不会再中断播放。
+ */
+@AndroidEntryPoint
+class PlaybackService : MediaSessionService() {
+    private var mediaSession: MediaSession? = null
+
+    override fun onCreate() {
+        super.onCreate()
+
+        val player =
+            ExoPlayer
+                .Builder(this)
+                .setAudioAttributes(
+                    AudioAttributes
+                        .Builder()
+                        .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                        .setUsage(C.USAGE_MEDIA)
+                        .build(),
+                    // handleAudioFocus =
+                    true,
+                )
+                // 拔耳机/断开蓝牙时自动暂停，避免突然外放。
+                .setHandleAudioBecomingNoisy(true)
+                // 息屏后继续持有网络唤醒锁，否则在线流会被系统掐断。
+                .setWakeMode(C.WAKE_MODE_NETWORK)
+                .build()
+
+        mediaSession =
+            MediaSession
+                .Builder(this, player)
+                .setSessionActivity(openAppIntent())
+                .build()
+    }
+
+    private fun openAppIntent(): PendingIntent {
+        val intent =
+            Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }
+        return PendingIntent.getActivity(
+            this,
+            0,
+            intent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+    }
+
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
+
+    /**
+     * 用户从最近任务划掉 App 时，若已暂停就顺手结束服务，避免留下一个不播放的常驻通知。
+     */
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        val player = mediaSession?.player
+        if (player == null || !player.playWhenReady || player.mediaItemCount == 0) {
+            stopSelf()
+        }
+    }
+
+    override fun onDestroy() {
+        mediaSession?.run {
+            player.release()
+            release()
+        }
+        mediaSession = null
+        super.onDestroy()
+    }
+}

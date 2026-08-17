@@ -1,0 +1,24 @@
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+indent_style = space
+indent_size = 4
+trim_trailing_whitespace = true
+
+[*.{kt,kts}]
+# ktlint_official 会把带 @Inject 构造器的类体整体多缩进一级，Hilt 代码里可读性很差
+ktlint_code_style = intellij_idea
+max_line_length = 140
+# Compose 约定 @Composable 函数用 PascalCase，与 ktlint 默认的函数命名规则冲突
+ktlint_function_naming_ignore_when_annotated_with = Composable, Test
+# 单文件放多个相关 Composable / 实体是本项目的组织方式，不强制文件名与类名一致
+ktlint_standard_filename = disabled
+
+[*.{xml,yml,yaml,toml}]
+indent_size = 2
+
+[*.md]
+trim_trailing_whitespace = false

@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+      冷启动阶段展示的主题。窗口背景与 Compose 侧的 AppColors.Background 保持一致，
+      避免出现白屏闪烁；真正的配色由 Compose 的 FreeMusicTheme 接管。
+    -->
+    <style name="Theme.FreeMusic.Starting" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/splash_background</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_launcher_foreground</item>
+        <item name="postSplashScreenTheme">@style/Theme.FreeMusic</item>
+    </style>
+
+    <style name="Theme.FreeMusic" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/splash_background</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+</resources>
