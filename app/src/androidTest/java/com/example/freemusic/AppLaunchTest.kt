@@ -15,28 +15,35 @@ import androidx.compose.ui.test.performTextInput
 import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
 import androidx.room.Room
+import androidx.test.platform.app.InstrumentationRegistry
 import com.example.freemusic.data.SampleMusicRepository
 import com.example.freemusic.data.local.FreeMusicDatabase
 import com.example.freemusic.data.local.entity.DownloadEntity
 import com.example.freemusic.data.local.toEntity
 import com.example.freemusic.data.repository.RoomLibraryRepository
+import com.example.freemusic.di.ApplicationScope
 import com.example.freemusic.domain.model.DownloadStatus
 import com.example.freemusic.domain.model.Track
 import com.example.freemusic.domain.model.TrackSource
+import com.example.freemusic.player.PlaybackService
 import com.example.freemusic.player.PlayerConnection
 import com.example.freemusic.settings.SettingsRepository
 import com.example.freemusic.settings.ThemeMode
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.ExternalResource
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -47,8 +54,29 @@ class AppLaunchTest {
     @get:Rule(order = 0)
     val hiltRule = HiltAndroidRule(this)
 
+    // Hilt 为不同用例建立各自的应用作用域。关闭 Activity 后要释放旧控制器，避免并发写同一个历史库。
     @get:Rule(order = 1)
+    val playbackLifecycle: ExternalResource = object : ExternalResource() {
+        override fun after() = releasePlayback()
+    }
+
+    @get:Rule(order = 2)
     val composeRule = createAndroidComposeRule<MainActivity>()
+
+    @Inject
+    @ApplicationScope
+    lateinit var appScope: CoroutineScope
+
+    private fun releasePlayback() {
+        if (!::appScope.isInitialized) return
+        val runner = InstrumentationRegistry.getInstrumentation()
+        val context = runner.targetContext
+        runner.runOnMainSync { if (player.state.value.isPlaying) player.pause() }
+        runBlocking { withTimeout(WAIT_TIMEOUT_MS) { appScope.coroutineContext.job.cancelAndJoin() } }
+        context.stopService(android.content.Intent(context, PlaybackService::class.java))
+        runner.waitForIdleSync()
+        database.close()
+    }
 
     @Inject lateinit var player: PlayerConnection
 
@@ -184,6 +212,52 @@ class AppLaunchTest {
     }
 
     @Test
+    fun replaceAFailedTrackLeavesItsNeighboursIntactAndIgnoresAStaleChoice() = runBlocking {
+        val audio = File.createTempFile("replacement", ".wav", composeRule.activity.cacheDir)
+        writeSilence(audio, seconds = 30)
+        val version = requireNotNull(SampleMusicRepository().getTrack("mozart-violin-3")).copy(
+            id = audio.name,
+            streamUrl = audio.toUri().toString(),
+            source = TrackSource.LOCAL,
+            artworkUrl = "",
+            durationMs = 30_000,
+        )
+        val missing = version.copy(id = "missing-${audio.name}", streamUrl = File(audio.path + ".missing").toUri().toString())
+        val before = version.copy(id = "before-${audio.name}")
+        val after = version.copy(id = "after-${audio.name}")
+        try {
+            composeRule.runOnUiThread { player.play(missing, listOf(before, missing, after)) }
+            withTimeout(WAIT_TIMEOUT_MS) { player.state.first { it.currentTrack == missing && it.failure != null } }
+            composeRule.runOnUiThread { player.replaceCurrent(missing.id, version) }
+            val fixed = withTimeout(WAIT_TIMEOUT_MS) {
+                player.state.first { it.currentTrack == version && it.positionMs > 0 && it.isPlaying && !it.isBuffering }
+            }
+            assertEquals(null, fixed.failure)
+            assertEquals(1, fixed.currentIndex)
+            assertEquals(listOf(before, version, after), fixed.queue)
+            composeRule.runOnUiThread {
+                player.replaceCurrent(missing.id, version.copy(id = "stale"))
+                player.replaceCurrent(version.id, before)
+                player.skipNext()
+            }
+            val next = withTimeout(WAIT_TIMEOUT_MS) {
+                player.state.first { it.currentTrack == after && it.isPlaying && it.positionMs > 0 }
+            }
+            assertEquals(listOf(before, version, after), next.queue)
+            withTimeout(WAIT_TIMEOUT_MS) {
+                database.playHistoryDao().observeRecent(10).first { list -> list.any { it.id == after.id } }
+            }
+            assertEquals(1, database.playHistoryDao().find(version.id)?.playCount)
+            assertEquals(1, database.playHistoryDao().find(after.id)?.playCount)
+            assertEquals(null, database.playHistoryDao().find(missing.id))
+        } finally {
+            composeRule.runOnUiThread { player.pause() }
+            audio.delete()
+        }
+        Unit
+    }
+
+    @Test
     fun missingSourceCanBeSkippedAndNextTrackContinuesInBackground() = runBlocking {
         val audio = File.createTempFile("recovery", ".wav", composeRule.activity.cacheDir)
         writeSilence(audio, seconds = 30)
@@ -296,6 +370,46 @@ class AppLaunchTest {
         }
         composeRule.onNodeWithText("Ocean Song", substring = true).assertIsDisplayed()
         composeRule.onNodeWithText("Ocean Studio", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun receivingSharedTextOpensOnlyTheRequestedSongAndLeavesPlaybackAlone() = runBlocking {
+        val activity = composeRule.activity
+        val audio = File.createTempFile("share", ".wav", activity.cacheDir)
+        writeSilence(audio, seconds = 60)
+        val current = requireNotNull(SampleMusicRepository().getTrack("mozart-violin-3")).copy(
+            id = audio.name,
+            streamUrl = audio.toUri().toString(),
+            source = TrackSource.LOCAL,
+            artworkUrl = "",
+            durationMs = 60_000,
+        )
+        val queue = listOf(current, current.copy(id = "after-${current.id}"))
+        val intent = android.content.Intent(activity, MainActivity::class.java).apply {
+            action = android.content.Intent.ACTION_SEND
+            type = "text/plain"
+            addFlags(android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            val shared = android.text.SpannableString("分享歌曲 https://music.163.com/#/song?id=123&userid=88 （来自网易云音乐）")
+            putExtra(android.content.Intent.EXTRA_TEXT, shared as CharSequence)
+        }
+        try {
+            composeRule.runOnUiThread { player.play(current, queue) }
+            val before = withTimeout(WAIT_TIMEOUT_MS) {
+                player.state.first { it.currentTrack == current && it.isPlaying && !it.isBuffering && it.positionMs > 0L }
+            }
+            composeRule.runOnUiThread { activity.startActivity(intent) }
+            composeRule.waitUntil(timeoutMillis = WAIT_TIMEOUT_MS) {
+                composeRule.onAllNodesWithText("Ocean Song").fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithText("https://music.163.com/song?id=123").assertExists()
+            val after = withTimeout(WAIT_TIMEOUT_MS) { player.state.first { it.positionMs > before.positionMs && it.isPlaying } }
+            assertEquals(current, after.currentTrack)
+            assertEquals(queue, after.queue)
+        } finally {
+            composeRule.runOnUiThread { player.pause() }
+            audio.delete()
+        }
+        Unit
     }
 
     @Test

@@ -34,9 +34,34 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.FileNotFoundException
+import java.nio.ByteBuffer
 import java.util.concurrent.CopyOnWriteArrayList
 
 class SourceInspectorTest {
+    private fun box(type: String, payload: ByteArray) = ByteBuffer.allocate(8 + payload.size)
+        .putInt(8 + payload.size).put(type.toByteArray()).put(payload).array()
+
+    private fun audio(handler: String = "soun", codec: String = "mp4a", second: Boolean = false): ByteArray {
+        val head = box("ftyp", "iso6".toByteArray())
+        val info = box("hdlr", ByteArray(8) + handler.toByteArray())
+        val entry = ByteArray(7) + 1.toByte() + box(codec, ByteArray(28))
+        val type = box("minf", box("stbl", box("stsd", entry)))
+        val track = box("trak", box("mdia", info + type))
+        return head + box("moov", if (second) track + track else track)
+    }
+
+    @Test
+    fun recognizesOnlyOneAudioTrackWithinTheBoundedMp4Prefix() {
+        assertTrue(audioHeader(audio(), true))
+        assertFalse(audioHeader("0000ftypiso6".toByteArray(), true))
+        assertFalse(audioHeader(audio("vide"), true))
+        assertFalse(audioHeader(audio(codec = "avc1"), true))
+        assertFalse(audioHeader(audio(second = true), true))
+        assertFalse(audioHeader(audio().copyOf(40), true))
+        assertFalse(audioHeader(audio().apply { this[0] = 127 }, true))
+        assertFalse(audioHeader(audio().apply { this[3] = 0 }, true))
+    }
+
     @Test
     fun searchAndMediaStayIndependentAndOneFailureDoesNotCancelTheOtherChecks() = runBlocking {
         val searches = mockk<BiliSearch>()
@@ -57,7 +82,7 @@ class SourceInspectorTest {
         val http = OkHttpClient.Builder().addInterceptor {
             ranges += it.request().header("Range").orEmpty()
             Response.Builder().code(206).message("OK").protocol(Protocol.HTTP_1_1).request(it.request())
-                .body("0000ftypiso6".toResponseBody()).build()
+                .body(audio().toResponseBody()).build()
         }.build()
         val results = SourceInspector(searches, streams, cloud, mp3, audius, jamendo, http, Dispatchers.IO)
             .checkAll().toList().associateBy { it.site }
@@ -84,7 +109,7 @@ class SourceInspectorTest {
         val http = OkHttpClient.Builder().addInterceptor {
             requests += it.request()
             Response.Builder().code(206).message("OK").protocol(Protocol.HTTP_1_1).request(it.request())
-                .body("0000ftypiso6".toResponseBody()).build()
+                .body(audio().toResponseBody()).build()
         }.build()
         val inspector = SourceInspector(mockk(), streams, mockk(), mockk(), mockk(), mockk(), http, Dispatchers.IO)
         assertEquals(AudioStatus.RESPONDED, inspector.inspect(song.track))
@@ -95,6 +120,30 @@ class SourceInspectorTest {
         assertEquals(AudioStatus.UNAVAILABLE, inspector.inspect(forged))
         assertEquals(AudioStatus.UNAVAILABLE, inspector.inspect(song.track.copy(streamUrl = "biliaudio://search/bad")))
         assertEquals(1, requests.size)
+    }
+
+    @Test
+    fun permissionFrequencyTimeoutAndNetworkFailuresAreNotReportedAsMissingSongs() = runBlocking {
+        val song = BiliCatalog.songs.first()
+        val streams = mockk<BiliAudioApi>()
+        every { streams.resolve(song.ref) } returns BiliAudioStream("https://test.bilivideo.com/audio.m4s", null)
+        var code = 200
+        val http = OkHttpClient.Builder().addInterceptor {
+            Response.Builder().code(code).message("status").protocol(Protocol.HTTP_1_1).request(it.request())
+                .body("unavailable".toResponseBody()).build()
+        }.build()
+        val inspector = SourceInspector(mockk(), streams, mockk(), mockk(), mockk(), mockk(), http, Dispatchers.IO)
+        for ((response, reason) in mapOf(
+            403 to AudioStatus.RESTRICTED,
+            412 to AudioStatus.LIMITED,
+            429 to AudioStatus.LIMITED,
+            408 to AudioStatus.TIMED_OUT,
+            503 to AudioStatus.FAILED,
+            404 to AudioStatus.UNAVAILABLE,
+        )) {
+            code = response
+            assertEquals(reason, inspector.inspect(song.track))
+        }
     }
 
     @Test

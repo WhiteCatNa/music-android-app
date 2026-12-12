@@ -77,6 +77,7 @@ fun LibraryScreen(
     currentId: String? = null,
     playing: Boolean = false,
     onToggle: () -> Unit = {},
+    onClearFinished: () -> Unit = {},
 ) {
     var creating by rememberSaveable { mutableStateOf(false) }
     var deleting by remember { mutableStateOf<Playlist?>(null) }
@@ -122,9 +123,12 @@ fun LibraryScreen(
                 }
             } else if (tracks.isEmpty()) {
                 item {
-                    LibraryEmpty(selected != null, tab == LibraryTab.OFFLINE)
+                    LibraryEmpty(selected != null, tab)
                 }
             } else {
+                if (selected == null && tab == LibraryTab.FINISHED) {
+                    item("finished-notice") { FinishedNotice(onClearFinished) }
+                }
                 item("play-all") {
                     Button(onClick = { onPlay(tracks.first(), tracks) }) {
                         Icon(Icons.Default.PlayArrow, null)
@@ -172,13 +176,44 @@ fun LibraryScreen(
 }
 
 @Composable
-private fun LibraryEmpty(playlist: Boolean, offline: Boolean) {
+private fun LibraryEmpty(playlist: Boolean, tab: LibraryTab) {
     val (title, subtitle) = when {
         playlist -> R.string.library_no_tracks to R.string.library_list_hint
-        offline -> R.string.library_downloads_empty_title to R.string.library_downloads_empty_body
+        tab == LibraryTab.FINISHED -> R.string.finished_empty to R.string.finished_empty_hint
+        tab == LibraryTab.OFFLINE -> R.string.library_downloads_empty_title to R.string.library_downloads_empty_body
         else -> R.string.library_favorites_empty_title to R.string.library_favorites_empty_body
     }
     EmptyStateCard(stringResource(title), stringResource(subtitle))
+}
+
+@Composable
+private fun FinishedNotice(clear: () -> Unit) {
+    var confirming by rememberSaveable { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            stringResource(R.string.finished_hint),
+            modifier = Modifier.weight(1f),
+            style = MaterialTheme.typography.bodySmall,
+            color = LocalAppPalette.current.textSecondary,
+        )
+        TextButton({ confirming = true }) { Text(stringResource(R.string.search_history_clear)) }
+    }
+    if (confirming) {
+        AlertDialog(
+            onDismissRequest = { confirming = false },
+            title = { Text(stringResource(R.string.finished_clear_title)) },
+            text = { Text(stringResource(R.string.finished_clear_note)) },
+            confirmButton = {
+                TextButton({
+                    confirming = false
+                    clear()
+                }) {
+                    Text(stringResource(R.string.search_history_clear), color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = { TextButton({ confirming = false }) { Text(stringResource(R.string.cancel)) } },
+        )
+    }
 }
 
 @Composable
@@ -243,18 +278,30 @@ fun PlaylistDialog(
     dismiss: () -> Unit,
     create: (String) -> Unit,
     appendToQueue: (() -> Unit)? = null,
+    initialName: String = "",
+    collectionSize: Int = 0,
     choose: ((Playlist) -> Unit)? = null,
 ) {
-    var name by rememberSaveable { mutableStateOf("") }
+    var name by rememberSaveable(initialName) { mutableStateOf(initialName.take(80)) }
     AlertDialog(
         properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
         modifier = Modifier.padding(horizontal = 16.dp),
         onDismissRequest = dismiss,
-        title = { Text(stringResource(if (choose == null) R.string.library_create_playlist else R.string.add_to)) },
+        title = {
+            val title = when {
+                collectionSize > 0 -> stringResource(R.string.collection_confirm, collectionSize)
+                choose == null -> stringResource(R.string.library_create_playlist)
+                else -> stringResource(R.string.add_to)
+            }
+            Text(title)
+        },
         text = {
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (collectionSize > 0) {
+                    Text(stringResource(R.string.collection_note), style = MaterialTheme.typography.bodySmall)
+                }
                 if (choose != null) {
-                    LazyColumn(Modifier.fillMaxWidth().heightIn(max = 230.dp)) {
+                    LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(max = 230.dp)) {
                         if (appendToQueue != null) {
                             item("queue") {
                                 TextButton(
@@ -290,7 +337,12 @@ fun PlaylistDialog(
                 create(name.trim())
                 dismiss()
             }) {
-                Text(stringResource(if (choose == null) R.string.library_create_playlist else R.string.create_and_add))
+                val action = when {
+                    collectionSize > 0 -> R.string.collection_save
+                    choose == null -> R.string.library_create_playlist
+                    else -> R.string.create_and_add
+                }
+                Text(stringResource(action))
             }
         },
         dismissButton = { TextButton(onClick = dismiss) { Text(stringResource(R.string.cancel)) } },
@@ -337,5 +389,6 @@ private fun LibraryUiState.tracksFor(tab: LibraryTab): List<Track> = when {
     selected != null -> tracks
     tab == LibraryTab.FAVORITES -> favorites
     tab == LibraryTab.OFFLINE -> downloadedTracks
+    tab == LibraryTab.FINISHED -> finished
     else -> emptyList()
 }

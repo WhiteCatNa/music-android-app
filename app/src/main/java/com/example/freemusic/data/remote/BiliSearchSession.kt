@@ -1,5 +1,6 @@
 package com.example.freemusic.data.remote
 
+import com.example.freemusic.domain.model.BiliLink
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import okhttp3.Cookie
@@ -17,11 +18,27 @@ class BiliSearchSession @Inject constructor(private val api: BiliSearchApi) {
     private val lock = Mutex()
     private var session: Visitor? = null
 
+    private suspend fun visitor() = lock.withLock {
+        val now = System.currentTimeMillis()
+        session?.takeIf { it.expires > now } ?: register(now).also { session = it }
+    }
+
+    internal suspend fun publishes(link: BiliLink.Publisher, page: Int): JSONObject {
+        val guest = visitor()
+        val fields = mapOf(
+            "mid" to link.mid.toString(),
+            "ps" to "30",
+            "pn" to page.toString(),
+            "order" to "pubdate",
+            "tid" to "0",
+            "keyword" to link.keyword,
+        )
+        val parameters = webParameters(fields, guest.key, System.currentTimeMillis() / 1000)
+        return api.publications(guest.cookie, parameters).readMetadata()
+    }
+
     internal suspend fun search(query: String, page: Int): JSONObject {
-        val guest = lock.withLock {
-            val now = System.currentTimeMillis()
-            session?.takeIf { it.expires > now } ?: register(now).also { session = it }
-        }
+        val guest = visitor()
         val fields = mapOf("keyword" to query, "page" to page.toString(), "search_type" to "video", "tids" to "3")
         val parameters = webParameters(fields, guest.key, System.currentTimeMillis() / 1000)
         return api.search(guest.cookie, parameters).readMetadata()

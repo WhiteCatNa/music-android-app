@@ -3,6 +3,7 @@ package com.example.freemusic.data.remote
 import android.text.Html
 import com.example.freemusic.domain.model.BiliAudioRef
 import com.example.freemusic.domain.model.BiliCatalog
+import com.example.freemusic.domain.model.BiliLink
 import com.example.freemusic.domain.model.BiliPage
 import com.example.freemusic.domain.model.Track
 import org.json.JSONObject
@@ -19,7 +20,7 @@ private val songHint = Regex(
     RegexOption.IGNORE_CASE,
 )
 
-private fun String.plain() = Html.fromHtml(take(512), Html.FROM_HTML_MODE_COMPACT)
+internal fun String.plain() = Html.fromHtml(take(512), Html.FROM_HTML_MODE_COMPACT)
     .toString().replace(whitespace, " ").trim()
 
 private fun String.seconds(): Int {
@@ -40,6 +41,10 @@ private fun JSONObject.flag(name: String) = optBoolean(name) || optInt(name) > 0
 internal fun JSONObject.isMusicVideo(): Boolean {
     val title = optString("title").plain()
     if (title.isBlank() || ignored.containsMatchIn(title) || ignoredTag.containsMatchIn(optString("tag").take(1024))) return false
+    return inMusicSection(title)
+}
+
+internal fun JSONObject.inMusicSection(title: String): Boolean {
     val section = optInt("tid", optInt("typeid"))
     val genre = optString("tname").ifBlank { optString("typename") }
     val music = section in setOf(28, 29, 193) || genre in setOf("原创音乐", "音乐现场", "MV", "音乐MV")
@@ -57,42 +62,71 @@ internal fun JSONObject.searchPage(page: Int): BiliPage {
     return BiliPage(tracks.distinctBy { it.id }, page < pages)
 }
 
-internal fun JSONObject.viewPage(bvid: String): BiliPage {
-    if (optInt("code") == -404) return BiliPage(emptyList(), false)
+internal fun JSONObject.viewPage(link: BiliLink.Video): BiliPage {
+    val empty = BiliPage(emptyList(), false)
+    if (optInt("code") == -404) return empty
     val video = successData()
-    val track = video.takeIf { it.optString("bvid") == bvid && it.optInt("state", -1) == 0 }?.asTrack()
-    return BiliPage(listOfNotNull(track), false)
+    if (!video.permitsAudio(link.bvid)) return empty
+    if (video.optInt("videos", 1) > 1) return video.albumPage(link.part)
+    if ((link.part ?: 1) != 1) return empty
+    return BiliPage(listOfNotNull(video.asTrack()), false)
 }
 
-private fun JSONObject.successData(): JSONObject {
+internal fun JSONObject.successData(): JSONObject {
     val data = optJSONObject("data")
     if (optInt("code", -1) != 0 || data == null || !data.isNull("v_voucher")) throw IOException("Search unavailable")
     return data
 }
 
-private fun JSONObject.asTrack(): Track? {
-    if (listOf("is_pay", "badgepay", "is_charge_video", "is_charging_arc", "is_upower_exclusive").any { flag(it) }) return null
+internal fun JSONObject.restricted() = listOf(
+    "pay",
+    "is_preview",
+    "is_drm",
+    "is_try",
+    "is_pay",
+    "badgepay",
+    "is_charge_video",
+    "is_charging_arc",
+    "is_upower_exclusive",
+    "is_stein_gate",
+).any { flag(it) } ||
+    optJSONObject("rights")?.allowsAudio() == false
+
+internal fun JSONObject.permitsAudio(bvid: String) = optString("bvid") == bvid &&
+    optInt("state", -1) == 0 &&
+    optJSONObject("rights") != null &&
+    !restricted()
+
+internal fun String.songTitle() = isNotBlank() && !ignored.containsMatchIn(this)
+
+internal fun String.hasSongHint() = songHint.containsMatchIn(this)
+
+internal fun JSONObject.asTrack(): Track? {
+    if (restricted()) return null
     val owner = optJSONObject("owner")
     val mid = owner?.optLong("mid") ?: optLong("mid")
-    val ref = BiliAudioRef(optString("bvid"), mid, optString("duration").seconds())
+    val duration = optString("duration").ifBlank { optString("length") }
+    val ref = BiliAudioRef(optString("bvid"), mid, duration.seconds())
     val publisher = (owner?.optString("name") ?: optString("author")).plain()
     if (!ref.valid || publisher.isBlank() || optInt("videos", 1) != 1) return null
     val known = BiliCatalog.byId[ref.id]
     if (known != null) return known.track.takeIf { mid == known.publisherId }
-    if (!isMusicVideo() || optJSONObject("rights")?.allowsAudio() == false) return null
-    return Track(
-        id = ref.id,
-        title = optString("title").plain(),
-        artist = "UP 主 · $publisher",
-        album = "哔哩哔哩 · 在线搜索",
-        durationMs = ref.seconds * 1000L,
-        streamUrl = ref.searchUri,
-        artworkUrl = "",
-        licenseName = "哔哩哔哩 · 仅在线收听",
-        licenseUrl = ref.page,
-        downloadAllowed = false,
-    )
+    if (!isMusicVideo()) return null
+    return ref.onlineTrack(optString("title").plain(), publisher, "哔哩哔哩 · 在线搜索")
 }
+
+internal fun BiliAudioRef.onlineTrack(title: String, publisher: String, album: String) = Track(
+    id = id,
+    title = title,
+    artist = "UP 主 · $publisher",
+    album = album,
+    durationMs = seconds * 1000L,
+    streamUrl = searchUri,
+    artworkUrl = "",
+    licenseName = "哔哩哔哩 · 仅在线收听",
+    licenseUrl = page,
+    downloadAllowed = false,
+)
 
 internal fun JSONObject.allowsAudio(): Boolean = optInt("pay", -1) == 0 && restrictedFlags.none { flag(it) }
 

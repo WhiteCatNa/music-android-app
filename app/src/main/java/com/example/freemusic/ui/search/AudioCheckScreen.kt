@@ -42,6 +42,7 @@ import com.example.freemusic.domain.model.toDurationText
 import com.example.freemusic.ui.components.ArtworkCover
 import com.example.freemusic.ui.components.MusicIcons
 import com.example.freemusic.ui.components.ResponsiveLazyColumn
+import com.example.freemusic.ui.labelRes
 import com.example.freemusic.ui.theme.LocalAppPalette
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
@@ -99,6 +100,7 @@ internal fun AudioCheckScreen(
     play: (Track, List<Track>) -> Unit,
     close: () -> Unit,
     modifier: Modifier = Modifier,
+    save: ((List<Track>) -> Unit)? = null,
 ) {
     BackHandler(onBack = close)
     val palette = LocalAppPalette.current
@@ -147,6 +149,14 @@ internal fun AudioCheckScreen(
                 modifier = Modifier.padding(top = 6.dp, bottom = 10.dp),
             )
         }
+        val ready = candidates.filter { statuses[it.id] == AudioStatus.RESPONDED }
+        if (save != null && ready.isNotEmpty()) {
+            item("save-checked") {
+                TextButton({ save(ready) }, modifier = Modifier.testTag("save-checked").fillMaxWidth()) {
+                    Text(stringResource(R.string.collection_ready, ready.size))
+                }
+            }
+        }
         items(page, key = { it.id }) { track ->
             AudioCheckRow(track, statuses[track.id]) {
                 play(track, queue)
@@ -174,15 +184,15 @@ internal fun AudioCheckScreen(
 }
 
 @Composable
-private fun AudioCheckRow(track: Track, status: AudioStatus?, play: () -> Unit) {
+internal fun AudioCheckRow(track: Track, status: AudioStatus?, replace: Boolean = false, play: () -> Unit) {
     val palette = LocalAppPalette.current
     val label = when (status) {
-        null -> R.string.sources_running
-        AudioStatus.RESPONDED -> R.string.player_play
-        AudioStatus.UNAVAILABLE -> R.string.check_missing
-        AudioStatus.FAILED -> R.string.check_error
+        null -> if (track.isLocal) R.string.version_action else R.string.sources_running
+        AudioStatus.RESPONDED -> if (replace) R.string.version_action else R.string.player_play
+        else -> status.labelRes()
     }
-    val responded = status == AudioStatus.RESPONDED
+    val responded = status == AudioStatus.RESPONDED || track.isLocal
+    val platform = track.platform ?: stringResource(if (track.isLocal) R.string.player_source_local else R.string.player_source_online)
     val color = if (responded) palette.accent else palette.textSecondary
     Row(
         Modifier.fillMaxWidth().testTag("check-${track.id}").clickable(enabled = responded, onClick = play)
@@ -194,7 +204,7 @@ private fun AudioCheckRow(track: Track, status: AudioStatus?, play: () -> Unit) 
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
             Text(
-                "${track.platform} · ${track.durationMs.toDurationText()} · ${track.artist}",
+                "$platform · ${track.durationMs.toDurationText()} · ${track.artist}",
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.bodySmall,

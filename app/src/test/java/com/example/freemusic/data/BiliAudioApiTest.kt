@@ -2,11 +2,14 @@ package com.example.freemusic.data
 
 import android.app.Application
 import androidx.core.net.toUri
+import androidx.media3.common.C
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.HttpDataSource
 import com.example.freemusic.data.local.dao.DownloadDao
+import com.example.freemusic.data.remote.AudioAccess
 import com.example.freemusic.data.remote.BiliAudioApi
+import com.example.freemusic.domain.model.AudioStatus
 import com.example.freemusic.domain.model.BiliCatalog
 import com.example.freemusic.player.AudioDataSource
 import com.example.freemusic.player.AudioResolver
@@ -28,7 +31,10 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.FileNotFoundException
+import java.io.IOException
+import java.io.InterruptedIOException
 import java.net.SocketTimeoutException
+import javax.net.ssl.SSLException
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [33])
@@ -116,6 +122,88 @@ class BiliAudioApiTest {
         assertEquals(3, this.requests.size)
     }
 
+    private fun source(upstream: DataSource): AudioDataSource {
+        val resolver = AudioResolver(OfflineAudioResolver(mockk<DownloadDao>()), api(playback = mirrors()))
+        return AudioDataSource(upstream, resolver)
+    }
+
+    private val spec = DataSpec.Builder().setUri(song.track.streamUrl.toUri()).setKey(song.track.id).build()
+
+    @Test
+    fun readTimeoutResumesAtTheFirstUndeliveredByteAndKeepsTheOriginalEnd() {
+        val opened = mutableListOf<DataSpec>()
+        val upstream = mockk<DataSource>(relaxed = true)
+        every { upstream.open(capture(opened)) } returns 12L andThen 7L
+        every { upstream.read(any(), any(), any()) } returns 5 andThenThrows SocketTimeoutException() andThen 7 andThen
+            C.RESULT_END_OF_INPUT
+        val source = source(upstream)
+        assertEquals(12L, source.open(spec.subrange(700, 12)))
+        val output = ByteArray(20)
+        assertEquals(5, source.read(output, 2, 12))
+        assertEquals(7, source.read(output, 7, 7))
+        assertEquals(C.RESULT_END_OF_INPUT, source.read(output, 14, 6))
+        assertEquals(listOf(700L, 705L), opened.map { it.position })
+        assertEquals(listOf(12L, 7L), opened.map { it.length })
+        assertEquals("b.bilivideo.com", opened.last().uri.host)
+        assertEquals(song.track.licenseUrl, opened.last().httpRequestHeaders["Referer"])
+        assertTrue(opened.all { it.key == song.track.id })
+        assertEquals(3, requests.size)
+        verify(exactly = 1) { upstream.close() }
+    }
+
+    @Test
+    fun truncatedPrimaryResumesAndTruncatedBackupFailsWithoutLooping() {
+        val upstream = mockk<DataSource>(relaxed = true)
+        every { upstream.open(any()) } returns 8L andThen 4L
+        every { upstream.read(any(), any(), any()) } returns 4 andThen C.RESULT_END_OF_INPUT andThen 1 andThen C.RESULT_END_OF_INPUT
+        val source = source(upstream)
+        source.open(spec)
+        val bytes = ByteArray(8)
+        assertEquals(4, source.read(bytes, 0, 8))
+        assertEquals(1, source.read(bytes, 4, 4))
+        assertThrows(java.io.EOFException::class.java) { source.read(bytes, 5, 3) }
+        verify(exactly = 2) { upstream.open(any()) }
+    }
+
+    @Test
+    fun aBackupWithDifferentFileLengthDoesNotBecomeThePreferredNode() {
+        val opened = mutableListOf<DataSpec>()
+        val upstream = mockk<DataSource>(relaxed = true)
+        every { upstream.open(capture(opened)) } returns 8L andThen 8L andThen 8L
+        every { upstream.read(any(), any(), any()) } returns 4 andThen C.RESULT_END_OF_INPUT
+        val source = source(upstream)
+        source.open(spec)
+        assertEquals(4, source.read(ByteArray(8), 0, 8))
+        assertThrows(IOException::class.java) { source.read(ByteArray(4), 0, 4) }
+        source.close()
+        source.open(spec)
+        assertEquals(listOf("a.bilivideo.cn", "b.bilivideo.com", "a.bilivideo.cn"), opened.map { it.uri.host })
+    }
+
+    @Test
+    fun normalEofCancellationAndTlsFailureNeverSwitchNodes() {
+        val upstream = mockk<DataSource>(relaxed = true)
+        every { upstream.open(any()) } returns C.LENGTH_UNSET.toLong()
+        every { upstream.read(any(), any(), any()) } returns C.RESULT_END_OF_INPUT
+        val source = source(upstream)
+        source.open(spec)
+        assertEquals(C.RESULT_END_OF_INPUT, source.read(ByteArray(8), 0, 8))
+        source.close()
+        for (failure in listOf(SSLException("TLS"), InterruptedIOException("cancelled"))) {
+            every { upstream.read(any(), any(), any()) } throws failure
+            source.open(spec)
+            assertThrows(failure.javaClass) { source.read(ByteArray(8), 0, 8) }
+            source.close()
+        }
+        verify(exactly = 3) { upstream.open(any()) }
+    }
+
+    @Test
+    fun aNodeForAnotherFileCannotBeUsedAsABackup() {
+        val manifest = mirrors().replace("b.bilivideo.com/test-30216.m4s", "b.bilivideo.com/other.m4s")
+        assertEquals(null, api(playback = manifest).resolve(song.ref).backup)
+    }
+
     @Test
     fun accessDeniedNeverTriggersAConnectionToTheBackup() {
         val resolver = AudioResolver(OfflineAudioResolver(mockk<DownloadDao>()), api(playback = mirrors()))
@@ -153,6 +241,21 @@ class BiliAudioApiTest {
             "<html>not available</html>",
         )) {
             assertThrows(FileNotFoundException::class.java) { api(playback = body).resolve(song.ref) }
+        }
+    }
+
+    @Test
+    fun distinguishesShortenedPlaybackFromDrmAndRateLimiting() {
+        for ((body, reason) in mapOf(
+            manifest.replace("307613", "30000") to AudioStatus.INCOMPLETE,
+            manifest.replace("307613", "3076130") to AudioStatus.INCOMPLETE,
+            manifest.replace("is_preview\":0", "is_preview\":1") to AudioStatus.INCOMPLETE,
+            manifest.replace("is_preview\":0", "is_drm\":true") to AudioStatus.RESTRICTED,
+            """{"code":-412}""" to AudioStatus.LIMITED,
+            """{"code":-403}""" to AudioStatus.RESTRICTED,
+        )) {
+            val rejected = assertThrows(AudioAccess::class.java) { api(playback = body).resolve(song.ref) }
+            assertEquals(reason, rejected.status)
         }
     }
 

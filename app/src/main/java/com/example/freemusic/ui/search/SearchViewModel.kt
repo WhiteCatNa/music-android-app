@@ -3,11 +3,15 @@ package com.example.freemusic.ui.search
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.freemusic.data.remote.ShortLinkResolver
 import com.example.freemusic.domain.model.AppError
 import com.example.freemusic.domain.model.BiliAudioRef
+import com.example.freemusic.domain.model.BiliLink
+import com.example.freemusic.domain.model.MusicShare
 import com.example.freemusic.domain.model.NeteaseLink
 import com.example.freemusic.domain.model.SearchSource
 import com.example.freemusic.domain.model.SearchState
+import com.example.freemusic.domain.model.ShortMusicLink
 import com.example.freemusic.domain.repository.AudioInspector
 import com.example.freemusic.domain.repository.LocalMusicSource
 import com.example.freemusic.domain.usecase.SearchTracksUseCase
@@ -41,7 +45,7 @@ internal fun SearchSource.onlyBili(text: String): Boolean = when (this) {
     SearchSource.BILIBILI -> true
     SearchSource.LOCAL, SearchSource.NETEASE -> false
     SearchSource.ALL, SearchSource.ONLINE -> NeteaseLink.parse(text) == null &&
-        (BiliAudioRef.looksLikeLink(text) || BiliAudioRef.extractId(text) != null)
+        (BiliAudioRef.looksLikeLink(text) || BiliLink.parse(text) != null)
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -53,7 +57,9 @@ constructor(
     private val searchHistoryStore: SearchHistoryStore,
     private val savedStateHandle: SavedStateHandle,
     val audioInspector: AudioInspector,
+    private val shortLinks: ShortLinkResolver,
 ) : ViewModel() {
+    internal val versions = searchTracks.versionFinder(audioInspector)
     private val query = MutableStateFlow(savedStateHandle[KEY_QUERY] ?: "")
     private val source =
         MutableStateFlow(
@@ -61,6 +67,7 @@ constructor(
                 ?: SearchSource.ALL,
         )
     private val refresh = MutableStateFlow(0)
+    private var searchRevision = 0L
     private val biliRequests = MutableSharedFlow<String>(extraBufferCapacity = 1)
     private val localLimit = MutableStateFlow(LocalMusicSource.DEFAULT_SEARCH_LIMIT)
     private val localPermissionGranted = MutableStateFlow(false)
@@ -78,12 +85,13 @@ constructor(
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), SearchUiState())
 
     val biliState: StateFlow<BiliSearchState> = combine(query, source) { raw, mode ->
-        if (mode.includesBili && (!mode.aggregate || NeteaseLink.parse(raw) == null)) raw.trim() else ""
+        val allow = mode.includesBili && (!mode.aggregate || NeteaseLink.parse(raw) == null)
+        if (allow && ShortMusicLink.parse(raw) == null) raw.trim() else ""
     }.distinctUntilChanged().flatMapLatest { text ->
         if (text.isBlank()) {
             flowOf(BiliSearchState())
         } else {
-            searchTracks.biliPages(text, biliRequests).catch { emit(BiliSearchState(query = text, failed = true)) }
+            searchTracks.biliPages(text, biliRequests).catch { emit(BiliSearchState(query = text, failed = true).withPublisherFallback()) }
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), BiliSearchState())
 
@@ -109,7 +117,7 @@ constructor(
                         localLimit.value = LocalMusicSource.DEFAULT_SEARCH_LIMIT
                         searchTracks.localResults(text, localLimit)
                     }
-                    filter.onlyBili(text) ->
+                    filter.onlyBili(text) || ShortMusicLink.parse(text) != null ->
                         return@flatMapLatest flowOf(SearchState.Idle)
                     text.isEmpty() -> return@flatMapLatest flowOf(SearchState.Idle)
                     else -> searchTracks.results(text, filter, granted)
@@ -131,16 +139,29 @@ constructor(
     fun retry() = refresh.update { it + 1 }
 
     fun onQueryChange(value: String) {
-        val text = if (source.value == SearchSource.LOCAL) {
+        val text = if (source.value == SearchSource.LOCAL || value.startsWith("UID", true)) {
             value
         } else {
-            NeteaseLink.parse(value)?.canonical ?: BiliAudioRef.extractId(value) ?: value
+            MusicShare.canonical(value) ?: value.take(4096)
         }
+        if (query.value != text) searchRevision++
         query.value = text
         savedStateHandle[KEY_QUERY] = text
     }
 
+    suspend fun resolveShortLink(text: String): Boolean {
+        val link = ShortMusicLink.parse(text) ?: return false
+        if (source.value == SearchSource.LOCAL || query.value != text) return false
+        val revision = searchRevision
+        val destination = shortLinks.resolve(link) ?: return false
+        if (searchRevision != revision) return false
+        onSourceChange(if (NeteaseLink.parse(destination) != null) SearchSource.NETEASE else SearchSource.BILIBILI)
+        onQueryChange(destination)
+        return true
+    }
+
     fun onSourceChange(value: SearchSource) {
+        if (source.value != value) searchRevision++
         source.value = value
         savedStateHandle[KEY_SOURCE] = value.name
     }
@@ -153,7 +174,7 @@ constructor(
     fun onResultPlayed() {
         val current = query.value.trim()
         if (current.isEmpty()) return
-        val entry = NeteaseLink.parse(current)?.canonical ?: BiliAudioRef.extractId(current) ?: current
+        val entry = NeteaseLink.parse(current)?.canonical ?: BiliLink.parse(current)?.canonical ?: current
         viewModelScope.launch { searchHistoryStore.record(entry) }
     }
 

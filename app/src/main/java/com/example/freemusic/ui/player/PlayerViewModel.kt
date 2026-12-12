@@ -10,6 +10,7 @@ import com.example.freemusic.domain.model.Track
 import com.example.freemusic.domain.model.alternate
 import com.example.freemusic.domain.repository.DownloadRepository
 import com.example.freemusic.domain.repository.LibraryRepository
+import com.example.freemusic.player.PlaybackTraffic
 import com.example.freemusic.player.PlayerConnection
 import com.example.freemusic.ui.UiMessage
 import com.example.freemusic.ui.toMessageRes
@@ -32,6 +33,7 @@ class PlayerViewModel
 @Inject
 constructor(
     private val playerConnection: PlayerConnection,
+    val traffic: PlaybackTraffic,
     private val downloadRepository: DownloadRepository,
     private val libraryRepository: LibraryRepository,
 ) : ViewModel() {
@@ -68,6 +70,8 @@ constructor(
     }
 
     fun play(track: Track, queue: List<Track>) = playerConnection.play(track, queue)
+
+    fun replaceCurrent(originalId: String, track: Track) = playerConnection.replaceCurrent(originalId, track)
 
     fun togglePlayPause() = playerConnection.togglePlayPause()
 

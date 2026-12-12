@@ -89,8 +89,21 @@ constructor(
         }
 
     init {
-        scope.launch { store.observe(state) }
-        withController { /* 只恢复队列，不自动播放。 */ }
+        scope.launch(mainDispatcher) {
+            try {
+                store.observe(state)
+            } finally {
+                // 控制器的生命周期跟随应用作用域。关闭后不再收到旧队列的状态事件。
+                link.current?.let { player ->
+                    player.removeListener(listener)
+                    player.release()
+                }
+            }
+        }
+        // 首帧组成期间不启动连接超时计时。旧队列仍通过 attach 恢复，用户点播始终可以直接连接。
+        scope.launch {
+            if (store.hasQueue()) withController { /* 恢复后等待用户续播。 */ }
+        }
     }
 
     private suspend fun attach(player: MediaController) {
@@ -133,6 +146,21 @@ constructor(
             mediaController.prepare()
             mediaController.play()
         }
+    }
+
+    /** 用户确认后仅替换当前项。若等待期间已切歌或该版本已在队列中，则放弃旧操作。 */
+    fun replaceCurrent(originalId: String, track: Track) = withController { player ->
+        val index = player.currentMediaItemIndex
+        val sameTrack = queue.getOrNull(index)?.id == originalId && player.currentMediaItem?.mediaId == originalId
+        if (!sameTrack || selection?.isActive == true || queue.any { it.id == track.id }) return@withController
+        val updated = queue.toMutableList().apply { this[index] = track }
+        val item = track.toMediaItem()
+        player.replaceMediaItem(index, item)
+        queue = updated
+        player.seekTo(index, 0L)
+        if (player.playbackState == Player.STATE_IDLE) player.prepare()
+        player.play()
+        syncFromPlayer()
     }
 
     /** 只追加到队尾，不替换媒体项，不打断正在播放的歌曲。 */
@@ -262,6 +290,7 @@ constructor(
                 currentIndex = if (queue.isEmpty()) -1 else index,
                 isPlaying = player.isPlaying || (player.playbackState == Player.STATE_BUFFERING && player.playWhenReady),
                 isBuffering = player.playbackState == Player.STATE_BUFFERING,
+                failure = player.playerError?.toDomain(),
                 positionMs = if (player.playbackState == Player.STATE_ENDED) 0L else player.currentPosition.coerceAtLeast(0L),
                 durationMs = reportedDuration ?: current?.durationMs ?: 0L,
                 bufferedPositionMs = player.bufferedPosition.coerceAtLeast(0L),
@@ -317,24 +346,6 @@ constructor(
         }
     }
 
-    @androidx.annotation.OptIn(UnstableApi::class)
-    private fun Track.toMediaItem(): MediaItem = MediaItem
-        .Builder()
-        .setMediaId(id)
-        .setUri(streamUrl.toUri())
-        .setCustomCacheKey(if (isLocal) null else id)
-        .setMediaMetadata(
-            MediaMetadata
-                .Builder()
-                .setTitle(title)
-                .setArtist(artist)
-                .setAlbumTitle(album)
-                .setArtworkUri(artworkUrl.takeIf { it.isNotBlank() }?.toUri())
-                .setIsBrowsable(false)
-                .setIsPlayable(true)
-                .build(),
-        ).build()
-
     private companion object {
         const val PROGRESS_INTERVAL_MS = 500L
 
@@ -342,6 +353,24 @@ constructor(
         const val RESTART_THRESHOLD_MS = 3_000L
     }
 }
+
+@androidx.annotation.OptIn(UnstableApi::class)
+private fun Track.toMediaItem(): MediaItem = MediaItem
+    .Builder()
+    .setMediaId(id)
+    .setUri(streamUrl.toUri())
+    .setCustomCacheKey(if (isLocal) null else id)
+    .setMediaMetadata(
+        MediaMetadata
+            .Builder()
+            .setTitle(title)
+            .setArtist(artist)
+            .setAlbumTitle(album)
+            .setArtworkUri(artworkUrl.takeIf { it.isNotBlank() }?.toUri())
+            .setIsBrowsable(false)
+            .setIsPlayable(true)
+            .build(),
+    ).build()
 
 private fun Int.toDomainRepeatMode(): RepeatMode = when (this) {
     Player.REPEAT_MODE_ONE -> RepeatMode.ONE

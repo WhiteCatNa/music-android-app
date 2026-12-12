@@ -88,6 +88,12 @@ private fun JSONObject.permitsStream(requireFee: Boolean): Boolean {
 
 private fun JSONObject.allowsPlayback() = optInt("st") >= 0 && optInt("pl", 1) > 0 && optInt("fee", 0) in setOf(0, 8)
 
+internal fun JSONObject.restrictsSong(id: Long): Boolean {
+    val song = optJSONArray("songs")?.objects()?.firstOrNull { it.optLong("id") == id }
+    val rights = optJSONArray("privileges")?.objects()?.firstOrNull { it.optLong("id") == id }
+    return song?.permitsStream(requireFee = false) == false || rights?.allowsPlayback() == false
+}
+
 internal fun JSONObject.eligibleSongs(): List<Track> {
     val songs = checked().optJSONArray("songs") ?: throw IOException("Missing song details")
     return eligibleTracks(songs)

@@ -75,6 +75,7 @@ import com.example.freemusic.ui.player.LyricsViewModel
 import com.example.freemusic.ui.player.MiniPlayer
 import com.example.freemusic.ui.player.PlayerScreen
 import com.example.freemusic.ui.player.PlayerViewModel
+import com.example.freemusic.ui.player.VersionSheet
 import com.example.freemusic.ui.player.playerBackground
 import com.example.freemusic.ui.search.SearchScreen
 import com.example.freemusic.ui.search.SearchViewModel
@@ -88,6 +89,8 @@ fun FreeMusicApp(
     onAudioAccess: () -> Unit,
     modifier: Modifier = Modifier,
     playerViewModel: PlayerViewModel = hiltViewModel(),
+    shared: String? = null,
+    onSharedHandled: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val navController = rememberNavController()
@@ -146,9 +149,7 @@ fun FreeMusicApp(
         searchViewModel.onLocalPermissionChanged(granted)
     }
 
-    val findVersion: (Alternate) -> Unit = { request ->
-        searchViewModel.onSourceChange(request.source)
-        searchViewModel.onQueryChange(request.query)
+    val findVersion = versionPicker(playerState, searchViewModel, playerViewModel) {
         focusSearch = false
         navController.navigateToTab(Destination.SEARCH)
     }
@@ -166,7 +167,30 @@ fun FreeMusicApp(
         )
     }
 
+    var collection by remember { mutableStateOf<Pair<String, List<Track>>?>(null) }
+    collection?.let { (name, tracks) ->
+        val playlists by libraryViewModel.playlists.collectAsStateWithLifecycle()
+        PlaylistDialog(
+            playlists = playlists,
+            dismiss = { collection = null },
+            initialName = name,
+            collectionSize = tracks.size,
+            create = { libraryViewModel.saveCollection(it, tracks) },
+            choose = { libraryViewModel.saveCollection(it.name, tracks, it.id) },
+        )
+    }
+
     var catalogQuery by rememberSaveable { mutableStateOf<String?>(null) }
+    SharedSearch(shared) { query ->
+        adding = null
+        collection = null
+        catalogQuery = null
+        focusSearch = false
+        searchViewModel.onSourceChange(SearchSource.ALL)
+        searchViewModel.onQueryChange(query)
+        navController.navigateToTab(Destination.SEARCH)
+        onSharedHandled()
+    }
     catalogQuery?.let { initial ->
         BiliCollectionSheet(
             initialQuery = initial,
@@ -269,6 +293,12 @@ fun FreeMusicApp(
                         searchState = searchState,
                         bili = bili,
                         onBiliPage = searchViewModel::loadMoreBili,
+                        resolveShort = searchViewModel::resolveShortLink,
+                        onSaveCollection = { name, tracks -> collection = name to tracks },
+                        onPlayChecked = { track, queue ->
+                            searchViewModel.onResultPlayed()
+                            playerViewModel.play(track, queue)
+                        },
                         downloadStates = downloadStates,
                         favorites = favoriteIds,
                         recommendations = home.featuredTracks,
@@ -307,6 +337,7 @@ fun FreeMusicApp(
                         state = state,
                         tab = libraryTab,
                         onTabChange = { libraryTab = it },
+                        onClearFinished = libraryViewModel::clearFinished,
                         currentId = playerState.currentTrack?.id,
                         playing = playerState.isPlaying,
                         onToggle = playerViewModel::togglePlayPause,
@@ -328,6 +359,7 @@ fun FreeMusicApp(
                     val lyrics by lyricsModel.lyrics.collectAsStateWithLifecycle()
                     PlayerScreen(
                         onAlternate = findVersion,
+                        traffic = playerViewModel.traffic,
                         lyrics = lyrics,
                         onLyrics = lyricsModel::show,
                         onSeekLine = playerViewModel::seekToLine,
@@ -372,6 +404,7 @@ fun FreeMusicApp(
                     SettingsScreen(
                         settings = settings,
                         checks = checks,
+                        traffic = playerViewModel.traffic,
                         onInspect = settingsViewModel::inspect,
                         onPlaySample = { track -> playerViewModel.play(track, listOf(track)) },
                         onImport = onImport,
@@ -387,6 +420,11 @@ fun FreeMusicApp(
 }
 
 @Composable
+private fun SharedSearch(shared: String?, search: (String) -> Unit) {
+    LaunchedEffect(shared) { shared?.let(search) }
+}
+
+@Composable
 private fun rememberLyricsPicker(track: Track?, model: LyricsViewModel): (Track) -> Unit {
     var importing by rememberSaveable { mutableStateOf<String?>(null) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -397,6 +435,37 @@ private fun rememberLyricsPicker(track: Track?, model: LyricsViewModel): (Track)
         importing = current.id
         picker.launch(arrayOf("text/*", "application/octet-stream", "application/x-subrip", "application/x-lrc"))
     }
+}
+
+@Composable
+private fun versionPicker(
+    playerState: com.example.freemusic.domain.model.PlayerState,
+    searchViewModel: SearchViewModel,
+    playerViewModel: PlayerViewModel,
+    openSearch: () -> Unit,
+): (Alternate) -> Unit {
+    val context = LocalContext.current
+    var replacing by remember(playerState.currentTrack?.id) { mutableStateOf<Alternate?>(null) }
+    val findVersion: (Alternate) -> Unit = { request ->
+        if (request.originalId == playerState.currentTrack?.id) replacing = request
+    }
+    val current = playerState.currentTrack
+    val request = replacing
+    if (request != null && current != null && request.originalId == current.id) {
+        VersionSheet(
+            track = current,
+            excluded = playerState.queue.mapTo(mutableSetOf()) { it.id },
+            find = { queued -> searchViewModel.versions.find(current, queued, AudioPermission.isGranted(context)) },
+            choose = { playerViewModel.replaceCurrent(current.id, it) },
+            search = {
+                searchViewModel.onSourceChange(request.source)
+                searchViewModel.onQueryChange(request.query)
+                openSearch()
+            },
+            dismiss = { replacing = null },
+        )
+    }
+    return findVersion
 }
 
 @Composable

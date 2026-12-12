@@ -4,6 +4,7 @@ import androidx.annotation.StringRes
 import com.example.freemusic.R
 import com.example.freemusic.domain.model.Alternate
 import com.example.freemusic.domain.model.AppError
+import com.example.freemusic.domain.model.AudioStatus
 import com.example.freemusic.domain.model.PlaybackError
 
 /**
@@ -44,4 +45,15 @@ fun PlaybackError.toMessageRes(): Int = when (this) {
     PlaybackError.SourceUnavailable -> R.string.error_playback_source_unavailable
     PlaybackError.Network -> R.string.error_network
     is PlaybackError.Unknown -> R.string.error_playback
+}
+
+@StringRes
+fun AudioStatus.labelRes(): Int = when (this) {
+    AudioStatus.RESPONDED -> R.string.sources_audio_yes
+    AudioStatus.UNAVAILABLE -> R.string.check_missing
+    AudioStatus.RESTRICTED -> R.string.check_restricted
+    AudioStatus.LIMITED -> R.string.check_limited
+    AudioStatus.INCOMPLETE -> R.string.check_incomplete
+    AudioStatus.TIMED_OUT -> R.string.check_timeout
+    AudioStatus.FAILED -> R.string.check_error
 }

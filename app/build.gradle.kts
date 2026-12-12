@@ -29,8 +29,8 @@ android {
         applicationId = "io.github.freemusic"
         minSdk = 26
         targetSdk = 35
-        versionCode = 9
-        versionName = "1.8"
+        versionCode = 10
+        versionName = "1.9"
 
         testInstrumentationRunner = "com.example.freemusic.HiltTestRunner"
 
@@ -92,6 +92,9 @@ android {
         freeCompilerArgs += listOf("-opt-in=kotlin.RequiresOptIn")
     }
 
+    // 本地解析测试和设备端解码测试使用同一批合成媒体，应用本身不打包这些文件。
+    sourceSets.getByName("test").resources.srcDir("src/androidTest/assets")
+
     testOptions {
         unitTests {
             isIncludeAndroidResources = true
@@ -128,6 +131,7 @@ dependencies {
     implementation(libs.media3.exoplayer)
     implementation(libs.media3.session)
     implementation(libs.media3.common)
+    implementation(libs.media3.okhttp)
 
     implementation(libs.room.runtime)
     implementation(libs.room.ktx)

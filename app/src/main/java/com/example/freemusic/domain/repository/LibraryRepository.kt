@@ -21,6 +21,9 @@ interface LibraryRepository {
 
     suspend fun createPlaylist(name: String): Long
 
+    /** 在一次事务内保存已加载的曲目，返回实际新增数量。 */
+    suspend fun saveCollection(name: String, tracks: List<Track>, playlistId: Long? = null): Int
+
     suspend fun renamePlaylist(playlistId: Long, name: String)
 
     suspend fun deletePlaylist(playlistId: Long)

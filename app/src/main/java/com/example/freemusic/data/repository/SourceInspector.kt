@@ -1,14 +1,18 @@
 package com.example.freemusic.data.repository
 
+import com.example.freemusic.data.remote.AudioAccess
 import com.example.freemusic.data.remote.AudiusApi
 import com.example.freemusic.data.remote.BiliAudioApi
+import com.example.freemusic.data.remote.Mp4Header
 import com.example.freemusic.data.remote.NeteaseAudioApi
+import com.example.freemusic.data.remote.checkAudioResponse
 import com.example.freemusic.data.remote.isConnectionFailure
 import com.example.freemusic.data.remote.readBytesUpTo
 import com.example.freemusic.di.IoDispatcher
 import com.example.freemusic.domain.model.AudioStatus
-import com.example.freemusic.domain.model.BiliAudioRef
 import com.example.freemusic.domain.model.BiliCatalog
+import com.example.freemusic.domain.model.BiliMusicRef
+import com.example.freemusic.domain.model.BiliSource
 import com.example.freemusic.domain.model.NeteaseRef
 import com.example.freemusic.domain.model.Outcome
 import com.example.freemusic.domain.model.Track
@@ -25,6 +29,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.FileNotFoundException
 import java.io.IOException
+import java.net.SocketTimeoutException
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 
@@ -39,9 +44,11 @@ data class SourceCheck(
     val site: MusicSite,
     val search: Boolean,
     val sample: Track?,
-    val responded: Boolean,
+    val status: AudioStatus?,
     val hasMatch: Boolean = (sample != null),
-)
+) {
+    val responded get() = status == AudioStatus.RESPONDED
+}
 
 /** 仅在用户点击检测后执行。设置页使用固定关键词，搜索页仅核对选中的候选，不上传播放记录。检测不改变播放队列。 */
 class SourceInspector @Inject constructor(
@@ -66,7 +73,7 @@ class SourceInspector @Inject constructor(
                 } catch (_: Exception) {
                     null
                 }
-                send(check ?: SourceCheck(site, false, null, false))
+                send(check ?: SourceCheck(site, false, null, null))
             }
         }
     }
@@ -80,7 +87,7 @@ class SourceInspector @Inject constructor(
             MusicSite.JAMENDO -> jamendo.search(query)
         }
         val sample = if (site == MusicSite.BILI) BiliCatalog.songs.first().track else result.getOrNull()?.firstOrNull()
-        val audio = sample != null && inspect(sample) == AudioStatus.RESPONDED
+        val audio = sample?.let { inspect(it) }
         return SourceCheck(site, result is Outcome.Success, sample, audio, !result.getOrNull().isNullOrEmpty())
     }
 
@@ -88,9 +95,13 @@ class SourceInspector @Inject constructor(
         withTimeoutOrNull(18_000L) {
             val ok = runInterruptible(io) { checkSample(track) }
             if (ok) AudioStatus.RESPONDED else AudioStatus.UNAVAILABLE
-        } ?: AudioStatus.FAILED
+        } ?: AudioStatus.TIMED_OUT
     } catch (cancel: CancellationException) {
         throw cancel
+    } catch (access: AudioAccess) {
+        access.status
+    } catch (_: SocketTimeoutException) {
+        AudioStatus.TIMED_OUT
     } catch (_: FileNotFoundException) {
         AudioStatus.UNAVAILABLE
     } catch (_: IOException) {
@@ -101,7 +112,7 @@ class SourceInspector @Inject constructor(
 
     private fun checkSample(track: Track): Boolean = when {
         track.isLocal -> false
-        track.isBiliAudio -> BiliAudioRef.restore(track.id, track.streamUrl)?.let { checkBili(it) } == true
+        track.isBiliAudio -> BiliSource.restore(track.id, track.streamUrl)?.let { checkBili(it) } == true
         track.isNetease -> NeteaseRef.restore(track.id, track.streamUrl)?.let { cloudAudio.resolve(it) } != null
         track.id.startsWith(JamendoCatalog.PREFIX) && track.streamUrl.jamendoUrl() != null ->
             probe(Request.Builder().url(track.streamUrl), false)
@@ -110,8 +121,9 @@ class SourceInspector @Inject constructor(
         else -> false
     }
 
-    private fun checkBili(ref: BiliAudioRef): Boolean {
+    private fun checkBili(ref: BiliSource): Boolean {
         val stream = biliAudio.resolve(ref)
+        if (ref is BiliMusicRef) return true // 解析 M4A 时已校验音轨、文件长度和实际时长。
         val request = Request.Builder().header("Referer", ref.page)
         return try {
             probe(request.url(stream.primary), true)
@@ -128,6 +140,7 @@ class SourceInspector @Inject constructor(
         val part = request.header("Range", "bytes=0-1023").header("Accept-Encoding", "identity").build()
         return client.newCall(part).execute().use { response ->
             if (response.code in 500..599) throw ServerUnavailable()
+            checkAudioResponse(response.code)
             val body = response.body
             if (!response.isSuccessful || body == null || body.contentType()?.type == "video") return@use false
             audioHeader(body.byteStream().readBytesUpTo(1024), mp4)
@@ -139,7 +152,7 @@ private class ServerUnavailable : IOException()
 
 internal fun audioHeader(data: ByteArray, mp4: Boolean): Boolean {
     if (data.size < 12) return false
-    if (mp4) return String(data, 4, 4, Charsets.US_ASCII) in setOf("ftyp", "styp", "sidx", "moof")
+    if (mp4) return Mp4Header(data).isAudio()
     val mpeg = data[0].toInt() == -1 && data[1].toInt() and 224 == 224
     return mpeg || String(data, 0, 3, Charsets.US_ASCII) == "ID3"
 }

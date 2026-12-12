@@ -29,9 +29,15 @@ constructor(
 
     private val prefs by lazy { context.getSharedPreferences("playback", Context.MODE_PRIVATE) }
 
+    /** 冷启动只在后台检查是否存在队列，浏览和搜索无需先启动播放服务。 */
+    internal suspend fun hasQueue(): Boolean = withContext(io) {
+        prefs.contains("ids") && prefs.contains("current")
+    }
+
     suspend fun restore(): PlayerState? = withContext(io) {
         try {
             val json = JSONArray(prefs.getString("ids", "[]"))
+            if (json.length() == 0) return@withContext null
             val tracks = library.getTracks(List(json.length()) { json.getString(it) })
             val currentId = prefs.getString("current", null)
             val savedIndex = prefs.getInt("index", -1)

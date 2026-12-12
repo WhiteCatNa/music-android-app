@@ -15,6 +15,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -29,12 +31,15 @@ import com.example.freemusic.data.repository.SourceCheck
 import com.example.freemusic.domain.model.AppError
 import com.example.freemusic.domain.model.AudioStatus
 import com.example.freemusic.domain.model.BiliCatalog
+import com.example.freemusic.domain.model.PlaybackError
 import com.example.freemusic.domain.model.PlayerState
 import com.example.freemusic.domain.model.Playlist
 import com.example.freemusic.domain.model.SearchSource
 import com.example.freemusic.domain.model.SearchState
 import com.example.freemusic.domain.model.Track
 import com.example.freemusic.domain.model.parseLyrics
+import com.example.freemusic.domain.usecase.VersionEvent
+import com.example.freemusic.localTrack
 import com.example.freemusic.onlineTrack
 import com.example.freemusic.settings.AppSettings
 import com.example.freemusic.settings.ThemeMode
@@ -50,12 +55,15 @@ import com.example.freemusic.ui.player.LyricsState
 import com.example.freemusic.ui.player.MiniPlayer
 import com.example.freemusic.ui.player.PlayerScreen
 import com.example.freemusic.ui.player.QueueContent
+import com.example.freemusic.ui.player.VersionList
 import com.example.freemusic.ui.search.AudioCheckScreen
 import com.example.freemusic.ui.search.BiliSearchState
 import com.example.freemusic.ui.search.SearchScreen
 import com.example.freemusic.ui.search.SearchUiState
+import com.example.freemusic.ui.search.withPublisherFallback
 import com.example.freemusic.ui.settings.SettingsScreen
 import com.example.freemusic.ui.theme.FreeMusicTheme
+import kotlinx.coroutines.flow.flowOf
 import org.junit.Assert.assertEquals
 import org.junit.Before
 import org.junit.Rule
@@ -102,8 +110,6 @@ abstract class MusicScreenFixture {
 @Config(application = Application::class, sdk = [33], qualifiers = "zh-rCN-w393dp-h852dp-xhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class MusicScreenTest : MusicScreenFixture() {
-    private val lists = listOf(Playlist(3, "夜间循环", 2, 0), Playlist(6, "在路上", 1, 1))
-
     @Test
     @Config(qualifiers = "zh-rCN-w320dp-h568dp-xhdpi")
     fun homeCanOpenLocalMusicBeforeAndAfterACatalogTimeout() {
@@ -240,7 +246,17 @@ class MusicScreenTest : MusicScreenFixture() {
             state.value = state.value.copy(query = "https://b23.tv/test")
             page.value = BiliSearchState(query = state.value.query)
         }
-        compose.onNodeWithText("无法解析短链接", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("识别链接").assertIsDisplayed()
+        compose.runOnIdle {
+            state.value = state.value.copy(query = "ml1234")
+            page.value = BiliSearchState(query = state.value.query)
+        }
+        compose.onNodeWithText("已识别链接，未找到符合条件的歌曲").assertIsDisplayed()
+        compose.runOnIdle {
+            state.value = state.value.copy(query = "https://b23.tv/!invalid")
+            page.value = BiliSearchState(query = state.value.query)
+        }
+        compose.onNodeWithText("链接无法识别，请粘贴完整的 B 站作品链接").assertIsDisplayed()
     }
 
     @Test
@@ -318,6 +334,10 @@ class MusicScreenTest : MusicScreenFixture() {
                 }
             }
         }
+        compose.onNodeWithTag("bili-artist-周杰伦").performClick()
+        compose.onNodeWithTag("bili-publisher-1745584728").performClick()
+        assertEquals("UID1745584728", lookup)
+        capture("publisher")
         compose.onNodeWithTag("bili-artist-邓紫棋").performClick()
         compose.onNodeWithTag("bili-lookup").performClick()
         assertEquals("邓紫棋", lookup)
@@ -393,6 +413,13 @@ class MusicScreenTest : MusicScreenFixture() {
         compose.onNodeWithTag("track-1").performClick()
         assertEquals(1, played)
     }
+}
+
+@RunWith(RobolectricTestRunner::class)
+@Config(application = Application::class, sdk = [33], qualifiers = "zh-rCN-w393dp-h852dp-xhdpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class LibraryPlayerScreenTest : MusicScreenFixture() {
+    private val lists = listOf(Playlist(3, "夜间循环", 2, 0), Playlist(6, "在路上", 1, 1))
 
     @Test
     fun librarySwitchesFromPlaylistsToLikedSongs() {
@@ -421,6 +448,35 @@ class MusicScreenTest : MusicScreenFixture() {
     }
 
     @Test
+    fun listeningHistoryReplaysOnlyCompletedVersionsAndRequiresClearConfirmation() {
+        val finished = mutableStateOf(tracks.take(3))
+        var queue = emptyList<Track>()
+        compose.setContent {
+            FreeMusicTheme {
+                WithNavigation(Destination.LIBRARY) {
+                    LibraryScreen(
+                        state = LibraryUiState(favorites = tracks, finished = finished.value),
+                        tab = LibraryTab.FINISHED, localCount = 35,
+                        onPlay = { _, next -> queue = next },
+                        onLocal = {}, onSelect = {}, onCreatePlaylist = {}, onDeletePlaylist = {}, onDeleteDownload = {},
+                        onAdd = {}, onMove = { _, _ -> }, onRemove = {},
+                        onClearFinished = { finished.value = emptyList() },
+                    )
+                }
+            }
+        }
+        compose.onNodeWithText("播放全部 · 3 首").performClick()
+        assertEquals(finished.value, queue)
+        capture("finished")
+        compose.onNodeWithText("清空").performClick()
+        compose.onNodeWithText("清空听完记录？").assertIsDisplayed()
+        compose.onNodeWithText("取消").performClick()
+        compose.onNodeWithText("清空").performClick()
+        compose.onAllNodesWithText("清空").onLast().performClick()
+        compose.onNodeWithText("还没有从头播完的在线歌曲").assertIsDisplayed()
+    }
+
+    @Test
     fun queueActionDoesNotCreateOrEditAPlaylist() {
         var appended = 0
         var dismissed = false
@@ -438,6 +494,29 @@ class MusicScreenTest : MusicScreenFixture() {
         compose.onNodeWithText("加入播放队列").performClick()
         assertEquals(1, appended)
         assertEquals(true, dismissed)
+    }
+
+    @Test
+    @Config(qualifiers = "zh-rCN-w320dp-h568dp-xhdpi")
+    fun collectionDialogCanSaveToAnExistingPlaylistOnASmallPhone() {
+        var addedTo = 0L
+        compose.setContent {
+            FreeMusicTheme {
+                PlaylistDialog(
+                    playlists = lists,
+                    dismiss = {},
+                    create = { error("unexpected create") },
+                    initialName = "耳机里的夏天",
+                    collectionSize = 5,
+                    choose = { addedTo = it.id },
+                )
+            }
+        }
+        compose.onNodeWithText("保存这 5 首歌").assertIsDisplayed()
+        compose.onNodeWithText("耳机里的夏天").assertIsDisplayed()
+        compose.onNodeWithText("加入播放队列").assertDoesNotExist()
+        compose.onNodeWithText("夜间循环").performClick()
+        assertEquals(3L, addedTo)
     }
 
     @Test
@@ -563,6 +642,40 @@ class MusicScreenTest : MusicScreenFixture() {
     }
 
     @Test
+    @Config(qualifiers = "zh-rCN-w320dp-h568dp-xhdpi")
+    fun retryAndVersionPickerStayVisibleAfterErrorSnackbarIsConsumed() {
+        val track = BiliCatalog.tracks.first()
+        val state = PlayerState(
+            currentTrack = track,
+            currentIndex = 0,
+            queue = listOf(track),
+            durationMs = track.durationMs,
+            failure = PlaybackError.SourceUnavailable,
+        )
+        var id = ""
+        var retried = false
+        compose.setContent {
+            FreeMusicTheme {
+                WithNavigation(Destination.PLAYER) {
+                    PlayerScreen(
+                        playerState = state, downloadState = null, isFavorite = false,
+                        onPlayPause = { retried = true }, onNext = {}, onPrevious = {}, onSeekToFraction = {},
+                        onToggleShuffle = {}, onCycleRepeat = {}, onToggleFavorite = {}, onDownload = {},
+                        onAdd = {}, onCancel = {}, onRemove = {}, onDeleteDownload = {}, onQueueItemSelected = {},
+                        onAlternate = { id = it.originalId },
+                    )
+                }
+            }
+        }
+        compose.onNodeWithTag("playback-recovery").assertIsDisplayed()
+        capture("recovery")
+        compose.onNodeWithText("重试").performClick()
+        assertEquals(true, retried)
+        compose.onNodeWithText("搜其他版本").performClick()
+        assertEquals(track.id, id)
+    }
+
+    @Test
     fun lyricToggleFollowsPlaybackAndTappingALineSeeks() {
         val track = tracks.first().copy(downloadAllowed = false, downloadUrl = null)
         val player = PlayerState(
@@ -650,11 +763,31 @@ class MusicScreenTest : MusicScreenFixture() {
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class SourceScreenTest : MusicScreenFixture() {
     @Test
+    fun trafficCardShowsActualAudioCountsAndResetsThem() {
+        val traffic = com.example.freemusic.player.PlaybackTraffic()
+        val spec = androidx.media3.datasource.DataSpec.Builder().setUri("https://example.org/test").setKey("bilibili-test").build()
+        traffic.onBytesTransferred(androidx.media3.datasource.ByteArrayDataSource(byteArrayOf(1)), spec, true, 1_920_000)
+        compose.setContent {
+            FreeMusicTheme {
+                Surface(Modifier.fillMaxSize()) {
+                    SettingsScreen(AppSettings(), false, {}, {}, {}, {}, traffic = traffic)
+                }
+            }
+        }
+        compose.onNodeWithTag("settings-list").performScrollToKey("traffic")
+        compose.onNodeWithText("共 1.92 MB，其中 B 站 1.92 MB").assertIsDisplayed()
+        capture("traffic")
+        compose.onNodeWithText("清零").performClick()
+        compose.onNodeWithText("共 0 B，其中 B 站 0 B").assertIsDisplayed()
+    }
+
+    @Test
     fun sourceDiagnosticsShowsSampleResultsAndOnlyPlaysOnDemand() {
         var inspected = false
         var sample: Track? = null
         val results = MusicSite.entries.associateWith { site ->
-            SourceCheck(site, site != MusicSite.AUDIUS, tracks[site.ordinal], site == MusicSite.NETEASE)
+            val status = if (site == MusicSite.NETEASE) AudioStatus.RESPONDED else AudioStatus.UNAVAILABLE
+            SourceCheck(site, site != MusicSite.AUDIUS, tracks[site.ordinal], status)
         }
         compose.setContent {
             FreeMusicTheme {
@@ -669,6 +802,13 @@ class SourceScreenTest : MusicScreenFixture() {
         compose.onNodeWithTag("settings-list").performScrollToKey("source-diagnostic")
         compose.onNodeWithText("搜索正常 · 音频已响应").assertIsDisplayed()
         capture("sources")
+        compose.onNodeWithTag("copy-checks").performClick()
+        compose.onNodeWithText("已复制音源和状态").assertIsDisplayed()
+        val clipboard = compose.activity.getSystemService(android.content.ClipboardManager::class.java)
+        val report = requireNotNull(clipboard?.primaryClip).getItemAt(0).text.toString()
+        assertEquals(true, report.contains("网易云音乐 · 搜索正常 · 音频已响应"))
+        assertEquals(false, tracks.any { it.title in report || it.streamUrl in report })
+        compose.onNodeWithTag("settings-list").performScrollToKey("source-diagnostic")
         assertEquals(null, sample)
         compose.onNodeWithText("播放").performClick()
         assertEquals(tracks[1], sample)
@@ -724,6 +864,119 @@ class SourceScreenTest : MusicScreenFixture() {
     }
 
     @Test
+    fun onlyRespondingVersionsAndLocalMatchesAreSelectable() {
+        val original = tracks.first()
+        val cloud = original.copy(id = "netease-1", streamUrl = "cloudmusic://song/1/180000")
+        val upload = original.copy(id = "bilibili-demo", streamUrl = "biliaudio://example", artist = "UP 主 · 星野乐团")
+        val local = localTrack("3", original.title).copy(artist = original.artist)
+        var choice: Track? = null
+        compose.setContent {
+            FreeMusicTheme {
+                Surface(Modifier.fillMaxSize()) {
+                    VersionList(
+                        track = original,
+                        excluded = setOf(original.id),
+                        find = {
+                            flowOf(
+                                VersionEvent.Candidate(original, AudioStatus.RESPONDED),
+                                VersionEvent.Candidate(cloud),
+                                VersionEvent.Candidate(local),
+                                VersionEvent.Candidate(upload, AudioStatus.FAILED),
+                                VersionEvent.Candidate(cloud, AudioStatus.RESPONDED),
+                            )
+                        },
+                        choose = { choice = it },
+                        search = {},
+                    )
+                }
+            }
+        }
+        compose.onNodeWithTag("check-${original.id}").assertDoesNotExist()
+        compose.onNodeWithTag("check-${upload.id}").performClick()
+        assertEquals(null, choice)
+        capture("versions")
+        compose.onNodeWithTag("check-${cloud.id}").performClick()
+        assertEquals(cloud, choice)
+        compose.onNodeWithTag("check-${local.id}").performClick()
+        assertEquals(local, choice)
+    }
+
+    @Test
+    fun publisherFailureShowsCatalogSavingAndARetryWithoutProbingOrPlaying() {
+        val query = "UID1745584728"
+        val fallback = BiliSearchState(query = query, hasMore = true, failed = true).withPublisherFallback()
+        var saved = emptyList<Track>()
+        var retries = 0
+        compose.setContent {
+            FreeMusicTheme {
+                WithNavigation(Destination.SEARCH) {
+                    SearchScreen(
+                        inspect = { error("unexpected probe") },
+                        state = SearchUiState(query = query, source = SearchSource.BILIBILI),
+                        searchState = SearchState.Idle, bili = fallback,
+                        downloadStates = emptyMap(), favorites = emptySet(), recommendations = emptyList(),
+                        onFavorite = {}, onAdd = {}, onQueryChange = {}, onClearQuery = {},
+                        onSourceChange = {}, onRequestLocalPermission = {}, onBiliPage = { retries++ },
+                        onPlay = { _, _ -> error("unexpected playback") },
+                        onHistorySelected = {}, onClearHistory = {}, onLoadMore = {}, onRetry = {},
+                        onSaveCollection = { _, tracks -> saved = tracks },
+                    )
+                }
+            }
+        }
+        compose.onNodeWithText("本机精选 · 杰威尔音乐").assertIsDisplayed()
+        compose.onNodeWithText("最伟大的作品").assertIsDisplayed()
+        compose.onNodeWithTag("inspect-results").assertIsDisplayed()
+        capture("publisher-fallback")
+        compose.onNodeWithTag("save-collection").performClick()
+        assertEquals(20, saved.size)
+        assertEquals(fallback.tracks, saved)
+        compose.onNodeWithTag("bili-retry").performClick()
+        assertEquals(1, retries)
+    }
+
+    @Test
+    fun savesOnlyTheDisplayedCollectionWithoutStartingPlayback() {
+        val songs = tracks.mapIndexed { index, track ->
+            track.copy(
+                id = "bilibili-BV1abcDE123$index",
+                artist = "UP 主 · ${track.artist}",
+                streamUrl = "biliaudio://search/BV1abcDE123$index/123/242",
+                downloadAllowed = false,
+                durationMs = 242000L,
+            )
+        }
+        val query = "ml123456"
+        val title = "耳机里的夏天"
+        var saved = emptyList<Track>()
+        compose.setContent {
+            FreeMusicTheme {
+                WithNavigation(Destination.SEARCH) {
+                    SearchScreen(
+                        inspect = { error("unexpected probe") },
+                        state = SearchUiState(query = query),
+                        searchState = SearchState.Idle,
+                        bili = BiliSearchState(query, songs, hasMore = true, collection = title),
+                        downloadStates = emptyMap(), favorites = emptySet(), recommendations = emptyList(),
+                        onFavorite = {}, onAdd = {}, onQueryChange = {}, onClearQuery = {},
+                        onSourceChange = {}, onRequestLocalPermission = {},
+                        onPlay = { _, _ -> error("unexpected playback") },
+                        onHistorySelected = {}, onClearHistory = {}, onLoadMore = {}, onRetry = {},
+                        onSaveCollection = { name, tracks ->
+                            assertEquals(title, name)
+                            saved = tracks
+                        },
+                    )
+                }
+            }
+        }
+        compose.onNodeWithText(title).assertIsDisplayed()
+        capture("collection")
+        compose.onNodeWithTag("save-collection").performClick()
+        assertEquals(songs, saved)
+    }
+
+    @Test
     fun artistShortcutsAndDedicatedCloudTabLocateSongs() {
         val cloud = tracks.mapIndexed { i, item ->
             item.copy(id = "netease-${i + 1}", streamUrl = "cloudmusic://song/${i + 1}/180000", downloadAllowed = false)
@@ -755,6 +1008,7 @@ class SourceScreenTest : MusicScreenFixture() {
     fun groupingChecksOnlyTheRequestedSongsAndKeepsPriorResults() {
         val inspected = mutableListOf<Track>()
         val songs = BiliCatalog.tracks.take(8)
+        var saved = emptyList<Track>()
         compose.setContent {
             FreeMusicTheme {
                 AudioCheckScreen(
@@ -765,6 +1019,7 @@ class SourceScreenTest : MusicScreenFixture() {
                     },
                     play = { _, _ -> },
                     close = {},
+                    save = { saved = it },
                 )
             }
         }
@@ -773,6 +1028,8 @@ class SourceScreenTest : MusicScreenFixture() {
         compose.onNodeWithText("检测下一组").performClick()
         compose.onNodeWithText("2 / 2 首音频已响应").assertIsDisplayed()
         assertEquals(songs, inspected)
+        compose.onNodeWithTag("save-checked").performClick()
+        assertEquals(songs, saved)
         compose.onNodeWithText("上一组").performClick()
         compose.onNodeWithText("6 / 6 首音频已响应").assertIsDisplayed()
         assertEquals(songs, inspected)

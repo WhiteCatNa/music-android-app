@@ -7,6 +7,7 @@ import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
@@ -15,7 +16,12 @@ import com.example.freemusic.MainActivity
 import com.example.freemusic.data.local.dao.DownloadDao
 import com.example.freemusic.data.remote.BiliAudioApi
 import com.example.freemusic.data.remote.NeteaseAudioApi
+import com.example.freemusic.di.ApplicationScope
+import com.example.freemusic.settings.FinishedStore
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 /**
@@ -31,13 +37,23 @@ class PlaybackService : MediaSessionService() {
 
     @Inject lateinit var netease: NeteaseAudioApi
 
+    @Inject lateinit var traffic: PlaybackTraffic
+
+    @Inject lateinit var requests: PlaybackRequests
+
+    @Inject lateinit var finished: FinishedStore
+
+    @Inject
+    @ApplicationScope
+    lateinit var appScope: CoroutineScope
+
     private var mediaSession: MediaSession? = null
 
     @androidx.annotation.OptIn(UnstableApi::class)
     override fun onCreate() {
         super.onCreate()
 
-        val sources = DefaultDataSource.Factory(this)
+        val sources = DefaultDataSource.Factory(this, OkHttpDataSource.Factory(requests)).setTransferListener(traffic)
         val audio = DataSource.Factory {
             AudioDataSource(sources.createDataSource(), AudioResolver(OfflineAudioResolver(downloads), bili, netease))
         }
@@ -60,6 +76,19 @@ class PlaybackService : MediaSessionService() {
                 .setWakeMode(C.WAKE_MODE_NETWORK)
                 .build()
 
+        player.addListener(
+            PlaybackCompletion { id, uri, endMs ->
+                appScope.launch {
+                    try {
+                        finished.record(id, uri, endMs)
+                    } catch (cancel: CancellationException) {
+                        throw cancel
+                    } catch (_: Exception) {
+                        android.util.Log.w("PlaybackService", "未能更新听完记录")
+                    }
+                }
+            },
+        )
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
             .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, true)
             .build()

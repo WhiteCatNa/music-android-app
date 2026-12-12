@@ -25,6 +25,23 @@ interface BiliSearchApi {
     suspend fun search(@Header("Cookie") visitor: String?, @QueryMap(encoded = true) parameters: Map<String, String>): ResponseBody
 
     @Streaming
+    @Headers("Referer: https://space.bilibili.com/")
+    @GET("x/space/wbi/arc/search")
+    suspend fun publications(@Header("Cookie") visitor: String?, @QueryMap(encoded = true) parameters: Map<String, String>): ResponseBody
+
+    @Streaming
+    @GET("x/v3/fav/resource/list?ps=20&tid=3&order=mtime&type=0&platform=web")
+    suspend fun favorites(@Query("media_id") id: Long, @Query("pn") page: Int): ResponseBody
+
+    @Streaming
+    @GET("https://www.bilibili.com/audio/music-service-c/web/song/info")
+    suspend fun song(@Query("sid") number: Long): ResponseBody
+
+    @Streaming
+    @GET("https://www.bilibili.com/audio/music-service-c/web/song/of-menu?ps=30")
+    suspend fun menu(@Query("sid") number: Long, @Query("pn") page: Int): ResponseBody
+
+    @Streaming
     @GET("x/web-interface/view")
     suspend fun view(@Query("bvid") bvid: String): ResponseBody
 }

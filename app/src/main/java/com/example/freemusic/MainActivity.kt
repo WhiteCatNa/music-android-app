@@ -1,5 +1,6 @@
 package com.example.freemusic
 
+import android.content.Intent
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -12,12 +13,15 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.example.freemusic.data.local.LegacyPreferencesMigration
+import com.example.freemusic.domain.model.MusicShare
 import com.example.freemusic.settings.AppSettings
 import com.example.freemusic.settings.SettingsRepository
 import com.example.freemusic.ui.FreeMusicApp
@@ -34,6 +38,24 @@ class MainActivity : ComponentActivity() {
     @Inject lateinit var settingsRepository: SettingsRepository
 
     @Inject lateinit var migration: LegacyPreferencesMigration
+
+    private var shared by mutableStateOf<String?>(null)
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        acceptShare(intent)
+    }
+
+    private fun acceptShare(incoming: Intent) {
+        if (incoming.action != Intent.ACTION_SEND || incoming.type != "text/plain") return
+        val text = incoming.getCharSequenceExtra(Intent.EXTRA_TEXT)?.takeIf { it.length <= 4096 }
+        val value = MusicShare.fromIntent(text?.toString())
+        if (value == null) {
+            Toast.makeText(this, R.string.share_unsupported, Toast.LENGTH_SHORT).show()
+        } else {
+            shared = value
+        }
+    }
 
     private val importPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -59,6 +81,7 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(Color.Transparent.value.toInt()),
         )
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) acceptShare(intent)
 
         val settingsFlow =
             settingsRepository.settings.stateIn(
@@ -72,6 +95,8 @@ class MainActivity : ComponentActivity() {
 
             FreeMusicTheme(themeMode = settings.themeMode, dynamicColor = settings.dynamicColor) {
                 FreeMusicApp(
+                    shared = shared,
+                    onSharedHandled = { shared = null },
                     onImport = { importPicker.launch(arrayOf("application/xml", "text/xml", "application/octet-stream")) },
                     onAudioAccess = { lifecycleScope.launch { migration.migrateIfNeeded() } },
                     modifier =

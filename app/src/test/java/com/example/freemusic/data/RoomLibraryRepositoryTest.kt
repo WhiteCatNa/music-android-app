@@ -74,6 +74,34 @@ class RoomLibraryRepositoryTest {
     }
 
     @Test
+    fun savingACollectionAppendsOnlyNewIdsAndPreservesUserOrder() = runTest {
+        val a = onlineTrack("a")
+        val b = onlineTrack("b")
+        val c = onlineTrack("c")
+        val d = onlineTrack("d")
+        assertEquals(0, repository.saveCollection("empty", emptyList()))
+        assertTrue(repository.observePlaylists().first().isEmpty())
+        assertEquals(2, repository.saveCollection(" 夜风 ", listOf(a, a, b)))
+        val list = repository.observePlaylists().first().single()
+        repository.movePlaylistTrack(list.id, 1, 0)
+        assertEquals(2, repository.saveCollection("夜风", listOf(a.copy(title = "changed"), c, d, b)))
+        assertEquals(0, repository.saveCollection("unused", listOf(b, c), list.id))
+        assertEquals(listOf(b, a, c, d), repository.observePlaylistTracks(list.id).first())
+        assertEquals(4, repository.observePlaylists().first().single().trackCount)
+        assertTrue(repository.observeRecentlyPlayed().first().isEmpty())
+    }
+
+    @Test
+    fun savingToADeletedPlaylistRollsBackNewSnapshots() = runTest {
+        val id = repository.createPlaylist("old")
+        repository.deletePlaylist(id)
+        val result = runCatching { repository.saveCollection("old", listOf(onlineTrack("new")), id) }
+        assertTrue(result.isFailure)
+        assertEquals(null, repository.getTrack("new"))
+        assertTrue(repository.observePlaylists().first().isEmpty())
+    }
+
+    @Test
     fun `歌单曲目保持插入顺序`() = runTest {
         val playlistId = repository.createPlaylist("夜间循环")
         listOf("a", "b", "c").forEach { repository.addToPlaylist(playlistId, onlineTrack(it)) }

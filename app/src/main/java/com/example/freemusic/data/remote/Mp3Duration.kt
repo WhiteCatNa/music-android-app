@@ -8,13 +8,29 @@ internal object Mp3Duration {
     private val high = intArrayOf(0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0)
     private val low = intArrayOf(0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0)
 
-    fun matches(bytes: ByteArray, size: Long, duration: Long): Boolean {
-        if (size !in bytes.size.toLong()..100_000_000L || bytes.size < 12) return false
-        val start = if (bytes.marker(0, "ID3")) {
-            10 + (6..9).fold(0) { total, i -> (total shl 7) or (bytes[i].toInt() and 127) }
-        } else {
-            0
+    const val MAX_BYTES = 100_000_000L
+    private const val MAX_TAG_BYTES = 4 * 1024 * 1024
+
+    /** 按 ID3v2 的同步安全整数定位音频帧。大封面只读标签长度，不下载图片。 */
+    fun audioOffset(bytes: ByteArray): Int? {
+        if (!bytes.marker(0, "ID3")) return 0
+        if (bytes.size < 10 || bytes[4].toInt() == -1 || (6..9).any { bytes[it] < 0 }) return null
+        val flags = bytes[5].toInt() and 255
+        val reserved = when (bytes[3].toInt()) {
+            2 -> 63
+            3 -> 31
+            4 -> 15
+            else -> return null
         }
+        if (flags and reserved != 0) return null
+        val header = if (flags and 16 != 0) 20 else 10
+        val length = (6..9).fold(0) { result, i -> (result shl 7) or bytes[i].toInt() }
+        return (header + length).takeIf { it <= MAX_TAG_BYTES }
+    }
+
+    fun matches(bytes: ByteArray, size: Long, duration: Long): Boolean {
+        if (size !in bytes.size.toLong()..MAX_BYTES || bytes.size < 12) return false
+        val start = audioOffset(bytes) ?: return false
         val offset = (start..minOf(start + 512, bytes.size - 8)).firstOrNull { bytes.frame(it) != null } ?: return false
         val time = bytes.duration(offset, size) ?: return false
         return abs(time - duration) <= maxOf(3000L, duration / 50L)

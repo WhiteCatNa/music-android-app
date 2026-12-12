@@ -122,6 +122,93 @@ class NeteaseTest {
     }
 
     @Test
+    fun upgradesLegacyCdnRedirectsToHttpsAndDeniesCustomPortsOrUserInfo() {
+        val expected = target
+        target = expected.replace("https:", "http:") + "#fragment"
+        assertEquals(expected, remote.resolve(NeteaseRef(123, 75000)))
+        for (invalid in listOf(
+            expected.replace(".net/", ".net:8443/"),
+            expected.replace("m801", "user@m801"),
+            expected.replace("m801", "user:pass@m801"),
+            expected.replace("https:", "http:").replace(".net/", ".net:8080/"),
+        )) {
+            target = invalid
+            assertThrows(FileNotFoundException::class.java) { remote.resolve(NeteaseRef(123, 75000)) }
+        }
+        assertTrue(requests.all { it.url.isHttps && it.url.port == 443 })
+        assertEquals(1, requests.count { it.url.host == "m801.music.126.net" })
+    }
+
+    private fun largeTag(): ByteArray = ByteArray(16_384).apply {
+        "ID3".toByteArray().copyInto(this)
+        this[3] = 4
+        this[7] = 8 // 131072 字节的图文标签
+    }
+
+    private fun withCover(
+        first: ByteArray = largeTag(),
+        secondRange: String = "bytes 131082-133129/281416",
+        etag: String = "\"fixed\"",
+        secondStatus: Int = 206,
+        payload: ByteArray = header.copyOfRange(44, 44 + 2048),
+    ): NeteaseAudioApi {
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            requests += request
+            val response = Response.Builder().code(206).message("OK").protocol(Protocol.HTTP_1_1).request(request)
+            val bytes = if (request.header("Range") == "bytes=0-16383") {
+                response.header("Content-Range", "bytes 0-16383/281416").header("ETag", "\"fixed\"")
+                first
+            } else {
+                response.code(secondStatus).header("Content-Range", secondRange).header("ETag", etag)
+                payload
+            }
+            response.body(bytes.toResponseBody("audio/mpeg".toMediaType())).build()
+        }.build()
+        return NeteaseAudioApi(api, client)
+    }
+
+    @Test
+    fun usesOneSmallSecondRangeAfterEmbeddedArtWithoutTransferringTheArtwork() {
+        val url = withCover().resolve(NeteaseRef(123, 75000))
+        assertEquals("https://music.163.com/song/media/outer/url?id=123.mp3", url)
+        assertEquals(listOf(null, "bytes=0-16383", "bytes=131082-133129"), requests.map { it.header("Range") })
+        assertEquals("\"fixed\"", requests.last().header("If-Range"))
+        assertEquals("identity", requests.last().header("Accept-Encoding"))
+    }
+
+    @Test
+    fun rejectsSwappedMismatchedAndTruncatedResponsesAfterTheTag() {
+        for (service in listOf(
+            withCover(secondRange = "bytes 131082-133129/281417"),
+            withCover(secondRange = "bytes 131081-133128/281416"),
+            withCover(secondRange = "bytes 131082-133130/281416"),
+            withCover(etag = "\"other\""),
+            withCover(secondStatus = 200),
+            withCover(secondStatus = 302),
+            withCover(payload = ByteArray(2048)),
+        )) {
+            assertThrows(FileNotFoundException::class.java) { service.resolve(NeteaseRef(123, 75000)) }
+        }
+    }
+
+    @Test
+    fun invalidOrHugeId3HeadersDoNotFetchAnotherRange() {
+        val footerTag = largeTag().apply { this[5] = 16 }
+        assertEquals(131092, Mp3Duration.audioOffset(footerTag))
+        for (tag in listOf(
+            largeTag().apply { this[3] = 5 },
+            largeTag().apply { this[5] = 1 },
+            largeTag().apply { this[7] = -1 },
+            largeTag().apply { this[6] = 16 },
+        )) {
+            assertNull(Mp3Duration.audioOffset(tag))
+            assertThrows(FileNotFoundException::class.java) { withCover(tag).resolve(NeteaseRef(123, 75000)) }
+        }
+        assertTrue(requests.none { it.header("If-Range") != null })
+    }
+
+    @Test
     fun chartMayOnlySupplyPublicUnrestrictedCandidatesWithNoAudioPrefetch() = runBlocking {
         assertEquals("清风", catalog.featured().getOrNull()?.single()?.title)
         assertEquals("3778678", requests.single().url.queryParameter("id"))

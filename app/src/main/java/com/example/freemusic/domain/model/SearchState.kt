@@ -17,7 +17,7 @@ sealed interface SearchState {
 
     data object Loading : SearchState
 
-    data class Results(val tracks: List<Track>, val hasMore: Boolean = false) : SearchState
+    data class Results(val tracks: List<Track>, val hasMore: Boolean = false, val playlist: Long? = null) : SearchState
 
     data class Empty(val query: String) : SearchState
 

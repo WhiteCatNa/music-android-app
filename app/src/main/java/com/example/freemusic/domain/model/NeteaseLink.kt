@@ -1,6 +1,7 @@
 package com.example.freemusic.domain.model
 
 /** 仅识别网易云的公开单曲和歌单编号。分享参数不进入历史记录或网络请求。 */
+@ConsistentCopyVisibility
 data class NeteaseLink private constructor(val number: Long, val playlist: Boolean) {
     val canonical get() = "https://music.163.com/" + (if (playlist) "playlist" else "song") + "?id=$number"
 

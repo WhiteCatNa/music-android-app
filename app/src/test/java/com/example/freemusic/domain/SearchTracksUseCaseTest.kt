@@ -1,6 +1,7 @@
 package com.example.freemusic.domain
 
 import com.example.freemusic.domain.model.AppError
+import com.example.freemusic.domain.model.BiliCatalog
 import com.example.freemusic.domain.model.BiliPage
 import com.example.freemusic.domain.model.Outcome
 import com.example.freemusic.domain.model.SearchSource
@@ -13,7 +14,9 @@ import com.example.freemusic.domain.repository.MusicRepository
 import com.example.freemusic.domain.usecase.SearchTracksUseCase
 import com.example.freemusic.localTrack
 import com.example.freemusic.onlineTrack
+import com.example.freemusic.ui.search.BiliSearchState
 import com.example.freemusic.ui.search.biliPages
+import com.example.freemusic.ui.search.withPublisherFallback
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -57,6 +60,42 @@ class SearchTracksUseCaseTest {
         assertEquals(false, pages.last().hasMore)
         coVerify(exactly = 1) { songs.searchBili("演唱", 1) }
         coVerify(exactly = 2) { songs.searchBili("演唱", 2) }
+    }
+
+    @Test
+    fun failedPublisherLookupOffersOnlyItsOwnCatalogUntilRetrySucceeds() = runTest {
+        val repo = mockk<MusicRepository>()
+        val query = "UID1745584728"
+        val live = listOf(BiliCatalog.songs[1].track)
+        coEvery { repo.searchBili(query, 1) } returnsMany listOf(
+            Outcome.Failure(AppError.Timeout),
+            Outcome.Success(BiliPage(live, false, "在线投稿")),
+        )
+        val pages = SearchTracksUseCase(repo, mockk()).biliPages(query, flowOf(query)).toList().filterNot { it.loading }
+        val cached = pages.first()
+        assertTrue(cached.failed && cached.hasMore && cached.fromCatalog)
+        assertEquals("本机精选 · 杰威尔音乐", cached.collection)
+        assertEquals(BiliCatalog.songs.filter { it.publisherId == 1745584728L }.map { it.track }, cached.tracks)
+        assertEquals(BiliSearchState(query, live, collection = "在线投稿"), pages.last())
+        coVerify(exactly = 2) { repo.searchBili(query, 1) }
+    }
+
+    @Test
+    fun localPublisherMatchesAcceptUrlsAndTraditionalNamesAndRequireTheSameAccount() {
+        fun cached(query: String) = BiliSearchState(query, failed = true).withPublisherFallback()
+        assertEquals(20, cached("https://space.bilibili.com/1745584728").tracks.size)
+        assertEquals("说好不哭", cached("UID1745584728 周董 說好不哭").tracks.single().title)
+        assertTrue(cached("UID1745584728 平行世界").tracks.isEmpty())
+        assertTrue(cached("UID1 最伟大的作品").tracks.isEmpty())
+        assertTrue(cached("ml1745584728").tracks.isEmpty())
+    }
+
+    @Test
+    fun publisherFallbackDoesNotReplaceAnEmptyServerResultOrAnAlreadyLoadedPage() {
+        val state = BiliSearchState("UID1745584728")
+        assertEquals(state, state.withPublisherFallback())
+        val nextPageFailed = state.copy(tracks = online, failed = true, hasMore = true)
+        assertEquals(nextPageFailed, nextPageFailed.withPublisherFallback())
     }
 
     @Test

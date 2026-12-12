@@ -2,12 +2,17 @@ package com.example.freemusic.data.repository
 
 import com.example.freemusic.data.remote.BiliSearchApi
 import com.example.freemusic.data.remote.BiliSearchSession
+import com.example.freemusic.data.remote.audioMenu
+import com.example.freemusic.data.remote.audioSong
+import com.example.freemusic.data.remote.favoritesPage
+import com.example.freemusic.data.remote.publicationPage
 import com.example.freemusic.data.remote.readMetadata
 import com.example.freemusic.data.remote.searchPage
 import com.example.freemusic.data.remote.viewPage
 import com.example.freemusic.di.IoDispatcher
 import com.example.freemusic.domain.model.BiliAudioRef
 import com.example.freemusic.domain.model.BiliCatalog
+import com.example.freemusic.domain.model.BiliLink
 import com.example.freemusic.domain.model.BiliPage
 import com.example.freemusic.domain.model.Outcome
 import com.example.freemusic.domain.model.preferRecordings
@@ -23,18 +28,22 @@ class BiliSearch @Inject constructor(
 ) {
     suspend fun search(query: String, page: Int): Outcome<BiliPage> = catalogRequest(io) {
         val text = query.trim()
-        val bvid = BiliAudioRef.extractId(text)
+        val link = BiliLink.parse(text)
         when {
             page !in 1..50 || text.isBlank() -> BiliPage(emptyList(), false)
-            bvid != null && page == 1 -> {
-                val known = BiliCatalog.byId["bilibili-$bvid"]
+            link is BiliLink.Publisher -> session.publishes(link, page).publicationPage(link.mid, page)
+            link is BiliLink.Audio && link.menu -> api.menu(link.number, page).readMetadata().audioMenu(link.number, page)
+            link is BiliLink.Audio && page == 1 -> api.song(link.number).readMetadata().audioSong(link.number)
+            link is BiliLink.Favorites -> api.favorites(link.id, page).readMetadata().favoritesPage(link.id, page)
+            link is BiliLink.Video && page == 1 -> {
+                val known = BiliCatalog.byId["bilibili-${link.bvid}"]
                 if (known != null) {
-                    BiliPage(listOf(known.track), false)
+                    BiliPage(listOfNotNull(known.track.takeIf { (link.part ?: 1) == 1 }), false)
                 } else {
-                    api.view(bvid).readMetadata().viewPage(bvid)
+                    api.view(link.bvid).readMetadata().viewPage(link)
                 }
             }
-            bvid != null || BiliAudioRef.looksLikeLink(text) || text.length > 120 -> BiliPage(emptyList(), false)
+            link != null || BiliAudioRef.looksLikeLink(text) || text.length > 120 -> BiliPage(emptyList(), false)
             else -> {
                 val hits = session.search(BiliCatalog.lookup(text), page).searchPage(page)
                 hits.copy(tracks = hits.tracks.preferRecordings(text))

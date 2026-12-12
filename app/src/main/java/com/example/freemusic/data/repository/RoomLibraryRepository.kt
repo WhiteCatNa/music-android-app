@@ -56,12 +56,33 @@ constructor(
         playlistDao.observeTracks(playlistId).map { it.toDomain() }.flowOn(dispatcher)
 
     override suspend fun createPlaylist(name: String): Long = withContext(dispatcher) {
+        database.withTransaction { ensurePlaylist(name) }
+    }
+
+    private suspend fun ensurePlaylist(name: String): Long {
         val trimmed = name.trim()
         require(trimmed.isNotEmpty()) { "歌单名称不能为空" }
+        val inserted = playlistDao.insert(PlaylistEntity(name = trimmed, createdAt = System.currentTimeMillis()))
+        return if (inserted != -1L) inserted else checkNotNull(playlistDao.findByName(trimmed)).id
+    }
+
+    override suspend fun saveCollection(name: String, tracks: List<Track>, playlistId: Long?): Int = withContext(dispatcher) {
+        if (tracks.isEmpty()) return@withContext 0
         database.withTransaction {
-            // 名称唯一索引冲突时复用已有歌单，避免重复创建同名条目。
-            val inserted = playlistDao.insert(PlaylistEntity(name = trimmed, createdAt = System.currentTimeMillis()))
-            if (inserted != -1L) inserted else playlistDao.findByName(trimmed)?.id ?: -1L
+            val id = playlistId ?: ensurePlaylist(name)
+            val existing = playlistDao.crossRefs(id)
+            val seen = existing.mapTo(mutableSetOf()) { it.trackId }
+            val added = tracks.filter { seen.add(it.id) }
+            if (added.isNotEmpty()) {
+                val start = (existing.maxOfOrNull { it.position } ?: -1) + 1
+                trackDao.upsert(added.map { it.toEntity() })
+                playlistDao.upsertCrossRefs(
+                    added.mapIndexed { index, track ->
+                        PlaylistTrackCrossRef(playlistId = id, trackId = track.id, position = start + index)
+                    },
+                )
+            }
+            added.size
         }
     }
 

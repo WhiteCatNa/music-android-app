@@ -15,6 +15,7 @@ import com.example.freemusic.data.repository.BiliSearch
 import com.example.freemusic.di.NetworkModule
 import com.example.freemusic.domain.model.BiliAudioRef
 import com.example.freemusic.domain.model.BiliCatalog
+import com.example.freemusic.domain.model.BiliLink
 import com.example.freemusic.domain.model.Outcome
 import com.example.freemusic.domain.model.getOrNull
 import com.example.freemusic.player.AudioResolver
@@ -51,6 +52,20 @@ class BiliSearchTest {
     private var results = """{"code":0,"data":{"numPages":2,"result":[$hit,$hit]}}"""
     private var view = """{"code":0,"data":{"bvid":"$id","owner":{"mid":123,"name":"乐队"},"state":0,"rights":{"pay":0},
         "title":"清风","tid":193,"duration":242,"cid":321}}"""
+    private var publications = """{"code":0,"data":{"page":{"pn":1,"ps":30,"count":61},"list":{"vlist":[
+        ${hit.replace("duration", "length")},${hit.replace(id, "BV1abcDE5555").replace("\"mid\":123", "\"mid\":456")},
+        ${hit.replace(id, "BV1abcDE4444").replace("清风", "翻唱")}]}}}"""
+    private val entry = """{"type":2,"page":1,"attr":0,"bvid":"$id","title":"乐队《清风》官方 MV","duration":242,
+        "upper":{"mid":123,"name":"乐队"},"link":"https://example.org/never"}"""
+    private var folder = """{"code":0,"data":{"info":{"id":123456,"state":0,"attr":0,"title":"夜间听歌"},
+        "medias":[$entry,$entry],"has_more":true}}"""
+    private val album = """{"code":0,"data":{"bvid":"$id","owner":{"mid":123,"name":"乐队"},"state":0,"rights":{"pay":0},
+        "title":"清风 · 完整专辑","tid":193,"duration":1000,"cid":321,"videos":5,"pages":[
+        {"page":1,"cid":321,"part":"序曲","duration":153},
+        {"page":2,"cid":322,"part":"《夏夜》","duration":242},
+        {"page":3,"cid":323,"part":"录制片段","duration":200},
+        {"page":4,"cid":324,"part":"独白","duration":47},
+        {"page":5,"cid":325,"part":"P5","duration":358}]}}"""
     private val audio = "https://a.bilivideo.com/track-30216.m4s"
     private val requests = CopyOnWriteArrayList<Request>()
     private val client = OkHttpClient.Builder().addInterceptor { chain ->
@@ -61,6 +76,8 @@ class BiliSearchTest {
             "/x/web-interface/nav" -> """{"code":-101,"data":{"wbi_img":{"img_url":"https://i/$img.png","sub_url":"https://i/$sub.png"}}}"""
             "/x/web-interface/wbi/search/type" -> results
             "/x/web-interface/view" -> view
+            "/x/v3/fav/resource/list" -> folder
+            "/x/space/wbi/arc/search" -> publications
             "/x/player/wbi/playurl" ->
                 """{"code":0,"data":{"timelength":242000,"dash":{"duration":242,
                 "video":[{"baseUrl":"https://a.bilivideo.com/video.m4s"}],
@@ -129,6 +146,144 @@ class BiliSearchTest {
         assertEquals(direct, source.search(id, 1).getOrNull())
         view = view.replace("\"pay\":0", "\"pay\":1")
         assertTrue(requireNotNull(source.search(id, 1).getOrNull()).tracks.isEmpty())
+    }
+
+    @Test
+    fun publisherLookupsUseOnlyMatchingAccountsAndNeverIncludePageTrackingFields() = runBlocking {
+        val url = "https://space.bilibili.com/123/upload/video?share=test"
+        assertEquals("UID123", BiliLink.parse(url)?.canonical)
+        assertEquals("UID123", BiliLink.parse("https://space.bilibili.com/123")?.canonical)
+        val page = requireNotNull(source.search(url, 1).getOrNull())
+        assertEquals("乐队 · 音乐投稿", page.collection)
+        assertEquals(listOf("bilibili-$id"), page.tracks.map { it.id })
+        assertTrue(page.hasMore)
+        assertEquals(3, requests.size)
+        assertEquals("/x/space/wbi/arc/search", requests.last().url.encodedPath)
+        assertEquals("123", requests.last().url.queryParameter("mid"))
+        assertEquals(32, requests.last().url.queryParameter("w_rid")?.length)
+        assertFalse(requests.last().url.toString().contains("share"))
+        publications = publications.replace("\"pn\":1", "\"pn\":3")
+        val last = requireNotNull(source.search("UID123 清风", 3).getOrNull())
+        assertFalse(last.hasMore)
+        assertEquals("3", requests.last().url.queryParameter("pn"))
+        assertEquals("清风", requests.last().url.queryParameter("keyword"))
+        assertEquals(4, requests.size)
+        assertTrue(source.search("UID123", 1) is Outcome.Failure)
+    }
+
+    @Test
+    fun publicFoldersUseOnlyTheNumericIdAndFetchMusicOnePageAtATime() = runBlocking {
+        val url = "https://space.bilibili.com/998/favlist?fid=123456&ftype=create&share=abc"
+        assertEquals("ml123456", BiliLink.parse(url)?.canonical)
+        val first = requireNotNull(source.search(url, 1).getOrNull())
+        assertEquals("夜间听歌", first.collection)
+        assertTrue(first.hasMore)
+        val track = first.tracks.single()
+        assertEquals("bilibili-$id", track.id)
+        assertEquals("UP 主 · 乐队", track.artist)
+        val second = "https://www.bilibili.com/medialist/play/ml123456?business=space"
+        assertEquals(first, source.search(second, 2).getOrNull())
+        assertFalse(requireNotNull(source.search("ML123456", 50).getOrNull()).hasMore)
+        assertEquals(listOf("1", "2", "50"), requests.map { it.url.queryParameter("pn") })
+        for (request in requests) {
+            assertEquals("api.bilibili.com", request.url.host)
+            assertEquals("/x/v3/fav/resource/list", request.url.encodedPath)
+            assertEquals("123456", request.url.queryParameter("media_id"))
+            assertEquals("3", request.url.queryParameter("tid"))
+            assertNull(request.header("Cookie"))
+            assertFalse(request.url.toString().contains("share"))
+        }
+        assertEquals(audio, BiliAudioApi(client).resolve(requireNotNull(BiliAudioRef.restore(track.id, track.streamUrl))).primary)
+    }
+
+    @Test
+    fun privateDeletedOrWrongFoldersAreRejectedAndHiddenItemsNeverBecomeTracks() = runBlocking {
+        val original = folder
+        for (bad in listOf(
+            original.replaceFirst("\"attr\":0", "\"attr\":1"),
+            original.replaceFirst("\"state\":0", "\"state\":-1"),
+            original.replace("123456", "654321"),
+            """{"code":-403}""",
+        )) {
+            folder = bad
+            assertTrue(source.search("ml123456", 1) is Outcome.Failure)
+        }
+        val invalid = listOf(
+            entry.replace("\"page\":1", "\"page\":3"),
+            entry.replace("\"type\":2", "\"type\":21"),
+            entry.replace("\"attr\":0", "\"attr\":9"),
+            entry.replace("242", "31"),
+            entry.replace("乐队《清风》官方 MV", "街景"),
+            entry.replace("官方 MV", "翻唱"),
+            entry.replace("\"type\":2", "\"type\":2,\"is_pay\":1"),
+        )
+        folder = original.replace("$entry,$entry", invalid.joinToString())
+        assertTrue(requireNotNull(source.search("ml123456", 1).getOrNull()).tracks.isEmpty())
+        assertTrue(requests.all { it.url.encodedPath.endsWith("fav/resource/list") })
+    }
+
+    @Test
+    fun albumLinksExposeNamedSongsAndResolveOnlyTheSelectedCidAfterStorage() = runBlocking {
+        view = album
+        val all = requireNotNull(source.search(id, 1).getOrNull())
+        assertEquals(listOf("序曲", "《夏夜》"), all.tracks.map { it.title })
+        assertEquals("清风 · 完整专辑", all.collection)
+        val url = "https://www.bilibili.com/video/$id/?share=secret&p=2"
+        assertEquals("$id?p=2", BiliLink.parse(url)?.canonical)
+        val found = requireNotNull(source.search(url, 1).getOrNull())
+        val track = found.tracks.single().toEntity().toDomain()
+        assertEquals(all.tracks.last(), track)
+        assertEquals("https://www.bilibili.com/video/$id/?p=2", track.licenseUrl)
+        assertFalse(track.downloadAllowed)
+        assertNull(BiliAudioRef.restore(all.tracks.first().id, track.streamUrl))
+        assertNull(BiliAudioRef.restore(track.id, track.streamUrl + "?extra"))
+        assertTrue(requests.all { it.url.encodedPath.endsWith("/view") })
+        val audioTrack = requireNotNull(BiliAudioRef.restore(track.id, track.streamUrl))
+        val stream = BiliAudioApi(client).resolve(audioTrack)
+        assertEquals(audio, stream.primary)
+        assertEquals("322", requests.last().url.queryParameter("cid"))
+        assertEquals(track.licenseUrl, requests.last().header("Referer"))
+        assertTrue(requests.none { it.url.toString().contains("secret") })
+    }
+
+    @Test
+    fun changedOrderDurationOrPermissionNeverFallsBackToTheFirstPart() = runBlocking {
+        view = album
+        val track = requireNotNull(source.search("$id?p=2", 1).getOrNull()).tracks.single()
+        val ref = requireNotNull(BiliAudioRef.restore(track.id, track.streamUrl))
+        for (bad in listOf(
+            album.replace("322", "320"),
+            album.replace("322", "321"),
+            album.replace("242", "241"),
+            album.replace("\"page\":2", "\"page\":1"),
+            album.replace("完整专辑", "演唱会片段"),
+            album.replace("\"pay\":0", "\"pay\":0,\"no_background\":1"),
+            album.replace("\"page\":2", "\"page\":2,\"is_pay\":1"),
+            album.replace("193", "31"),
+        )) {
+            view = bad
+            assertThrows(FileNotFoundException::class.java) { BiliAudioApi(client).resolve(ref) }
+        }
+        assertTrue(requests.all { it.url.encodedPath.endsWith("/view") })
+    }
+
+    @Test
+    fun invalidPartsAndFoldersNeverTriggerAnotherSearchOrOpenPastedAddresses() = runBlocking {
+        for (bad in listOf(
+            "$id?p=0",
+            "$id?p=2&p=3",
+            "$id?p=201",
+            "$id?p=2%26x",
+            "https://space.bilibili.com.invalid/99/favlist?fid=123",
+            "https://space.bilibili.com/99/favlist?fid=12&fid=34",
+            "https://www.bilibili.com/medialist/play/ml0",
+        )) {
+            assertNull(BiliLink.parse(bad))
+            assertTrue(requireNotNull(source.search(bad, 1).getOrNull()).tracks.isEmpty())
+        }
+        assertTrue(requests.isEmpty())
+        assertTrue(requireNotNull(source.search("$id?p=2", 1).getOrNull()).tracks.isEmpty())
+        assertTrue(BiliCatalog.matches(BiliCatalog.songs.first().bvid + "?p=2").isEmpty())
     }
 
     @Test

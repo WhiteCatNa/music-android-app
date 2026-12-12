@@ -10,7 +10,7 @@ internal fun List<Track>.preferRecordings(query: String): List<Track> {
     return sortedByDescending { track ->
         val matchesTitle = track.title.filter(Char::isLetterOrDigit).contains(title, ignoreCase = true)
         val matchesArtist = if (track.isBiliAudio) {
-            BiliAudioRef.restore(track.id, track.streamUrl)?.publisherId in publishers
+            BiliSource.restore(track.id, track.streamUrl)?.publisherId in publishers
         } else {
             track.artist.split('、').any { singer -> names.any { it.equals(singer.trim(), ignoreCase = true) } }
         }

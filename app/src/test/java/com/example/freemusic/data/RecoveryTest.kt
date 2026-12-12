@@ -120,7 +120,11 @@ class RecoveryTest {
             isPlaying = true,
         )
         val state = MutableStateFlow(initial)
-        backgroundScope.launch(io) { PlaybackStore(context, library, io).observe(state) }
+        val store = PlaybackStore(context, library, io)
+        assertFalse(store.hasQueue())
+        assertEquals(null, store.restore())
+        backgroundScope.launch(io) { store.observe(state) }
+        assertTrue(PlaybackStore(context, library, io).hasQueue())
         assertTrue(sameCheckpoint(initial, initial.copy(positionMs = 5_700)))
         state.value = initial.copy(isPlaying = false, positionMs = 5_800)
         assertFalse(sameCheckpoint(initial, state.value))

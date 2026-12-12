@@ -96,7 +96,9 @@ object BiliCatalog {
     fun lookup(query: String) = terms(query).joinToString(" ") { it.first() }
 
     fun matches(query: String): List<BiliSong> {
-        BiliAudioRef.extractId(query)?.let { return listOfNotNull(byId["bilibili-$it"]) }
+        val video = BiliLink.parse(query) as? BiliLink.Video
+        if (video != null) return listOfNotNull(byId["bilibili-${video.bvid}"]?.takeIf { (video.part ?: 1) == 1 })
+        if (BiliAudioRef.looksLikeLink(query)) return emptyList()
         val text = query.key().removeSuffix("纯音频").removeSuffix("音轨").removeSuffix("mv").removeSuffix("官方")
         if (text.length < 2) return emptyList()
         val singer = searchNames.firstOrNull { text.startsWith(it.first) || text.endsWith(it.first) }

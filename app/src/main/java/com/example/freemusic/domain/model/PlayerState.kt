@@ -36,6 +36,8 @@ data class PlayerState(
     val hasNext: Boolean = false,
     val hasPrevious: Boolean = false,
     val error: PlaybackError? = null,
+    /** 播放器仍处于错误状态时保留，独立于已读的提示条。 */
+    val failure: PlaybackError? = null,
 ) {
     val progressFraction: Float
         get() = if (durationMs > 0L) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f

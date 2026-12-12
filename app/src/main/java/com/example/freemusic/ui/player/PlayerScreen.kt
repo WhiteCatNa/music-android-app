@@ -36,6 +36,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -51,6 +52,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.freemusic.R
 import com.example.freemusic.domain.DownloadPolicy
 import com.example.freemusic.domain.model.Alternate
@@ -59,6 +61,9 @@ import com.example.freemusic.domain.model.DownloadStatus
 import com.example.freemusic.domain.model.PlayerState
 import com.example.freemusic.domain.model.Track
 import com.example.freemusic.domain.model.alternate
+import com.example.freemusic.player.PlaybackTraffic
+import com.example.freemusic.player.PlaybackUsage
+import com.example.freemusic.player.dataSize
 import com.example.freemusic.ui.components.FavoriteToggle
 import com.example.freemusic.ui.components.MusicIcons
 import com.example.freemusic.ui.components.PlaybackProgress
@@ -96,6 +101,7 @@ fun PlayerScreen(
     onPickLyrics: (Track) -> Unit = {},
     onSeekLine: (Long) -> Unit = {},
     onAlternate: (Alternate) -> Unit = {},
+    traffic: PlaybackTraffic? = null,
 ) {
     val track = playerState.currentTrack
     if (track == null) {
@@ -119,7 +125,7 @@ fun PlayerScreen(
     var details by rememberSaveable { mutableStateOf(false) }
     var deletingId by rememberSaveable { mutableStateOf<String?>(null) }
     if (queueOpen) PlaybackQueueSheet(playerState, onQueueItemSelected, onRemove, onPlayPause) { queueOpen = false }
-    if (details) SongDetails(track, downloadState, onAlternate) { details = false }
+    if (details) SongDetails(track, downloadState, onAlternate, traffic) { details = false }
     if (deletingId == track.id) {
         AlertDialog(
             onDismissRequest = { deletingId = null },
@@ -143,9 +149,10 @@ fun PlayerScreen(
                 val narrow = maxWidth < 350.dp
                 val wide = maxWidth >= 560.dp && maxWidth > maxHeight
                 val available = if (wide) maxWidth * 0.42f else maxWidth * 0.79f
-                val discHeight = if (wide) maxHeight * 0.89f else maxHeight - 284.dp
+                val recovery = playerState.recoveryHeight
+                val discHeight = if (wide) maxHeight * 0.89f else maxHeight - 284.dp - recovery
                 val diameter = minOf(available, discHeight / 1.2f, 390.dp).coerceAtLeast(134.dp)
-                val freeSpace = maxHeight - 260.dp - if (wide) 0.dp else diameter * 1.2f
+                val freeSpace = maxHeight - 260.dp - recovery - if (wide) 0.dp else diameter * 1.2f
                 val gap = (freeSpace / 5f).coerceIn(5.dp, 44.dp)
                 val disc = Modifier.testTag("player-disc").clickable(
                     role = Role.Button,
@@ -180,6 +187,11 @@ fun PlayerScreen(
                         item("heading") { SongHeader(track, onCollapse) { details = true } }
                         if (!wide) {
                             item("art") { artwork() }
+                        }
+                        if (playerState.failure != null) {
+                            item("recovery") {
+                                RecoveryActions(track, onPlayPause, onAlternate)
+                            }
                         }
                         item("queue") {
                             Row(Modifier.fillMaxWidth(), Arrangement.SpaceEvenly, Alignment.CenterVertically) {
@@ -245,6 +257,8 @@ fun PlayerScreen(
         }
     }
 }
+
+private val PlayerState.recoveryHeight get() = if (failure != null) 52.dp else 0.dp
 
 @Composable
 private fun SongHeader(track: Track, collapse: () -> Unit, details: () -> Unit) {
@@ -325,7 +339,13 @@ private fun DownloadAction(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SongDetails(track: Track, state: DownloadState?, onAlternate: (Alternate) -> Unit, dismiss: () -> Unit) {
+private fun SongDetails(
+    track: Track,
+    state: DownloadState?,
+    onAlternate: (Alternate) -> Unit,
+    traffic: PlaybackTraffic?,
+    dismiss: () -> Unit,
+) {
     val source = when {
         track.isLocal -> stringResource(R.string.player_source_local)
         state?.isPlayableOffline == true -> stringResource(R.string.player_source_downloaded)
@@ -340,6 +360,10 @@ private fun SongDetails(track: Track, state: DownloadState?, onAlternate: (Alter
             Text(track.artist, color = LocalAppPalette.current.textSecondary)
             if (track.album.isNotBlank()) DetailRow(R.string.player_album, track.album)
             DetailRow(R.string.player_source, source)
+            if (!track.isLocal && traffic != null) {
+                val usage by remember(track.id, traffic) { traffic.observe(track.id) }.collectAsStateWithLifecycle(PlaybackUsage())
+                DetailRow(R.string.traffic_track, usage.song.dataSize())
+            }
             if (!track.isLocal) {
                 val download = if (DownloadPolicy.canDownload(track)) R.string.download_allowed else R.string.download_not_allowed
                 DetailRow(R.string.player_download, stringResource(download))

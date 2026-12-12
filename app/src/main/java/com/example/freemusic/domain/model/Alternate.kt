@@ -1,6 +1,6 @@
 package com.example.freemusic.domain.model
 
-data class Alternate(val query: String, val source: SearchSource)
+data class Alternate(val query: String, val source: SearchSource, val originalId: String)
 
 fun Track.alternate(): Alternate? {
     if (isLocal) return null
@@ -16,5 +16,5 @@ fun Track.alternate(): Alternate? {
         singer.isEmpty() || song.startsWith(singer, ignoreCase = true) -> song
         else -> "$singer $song"
     }
-    return words.take(100).takeIf { it.isNotBlank() && !BiliAudioRef.looksLikeLink(it) }?.let { Alternate(it, lookup) }
+    return words.take(100).takeIf { it.isNotBlank() && !BiliAudioRef.looksLikeLink(it) }?.let { Alternate(it, lookup, id) }
 }

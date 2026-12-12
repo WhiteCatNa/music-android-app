@@ -3,6 +3,7 @@ package com.example.freemusic.ui
 import android.app.Application
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
+import com.example.freemusic.data.remote.ShortLinkResolver
 import com.example.freemusic.domain.model.BiliPage
 import com.example.freemusic.domain.model.Outcome
 import com.example.freemusic.domain.model.SearchSource
@@ -15,8 +16,10 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.launchIn
@@ -27,6 +30,8 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -37,6 +42,72 @@ import org.robolectric.annotation.Config
 @Config(application = Application::class, sdk = [33])
 class SearchViewModelTest {
     @Test
+    fun shortLinksWaitForConfirmationThenLoadOnlyTheirOwnSite() = runTest {
+        val songs = mockk<MusicRepository>()
+        val store = mockk<SearchHistoryStore>(relaxed = true)
+        every { store.history } returns flowOf(emptyList())
+        coEvery { songs.searchBili(any(), any()) } returns Outcome.Success(BiliPage(emptyList(), false))
+        val links = mockk<ShortLinkResolver>()
+        coEvery { links.resolve(any()) } returns "BV1abcDE1234?p=2"
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val saved = SavedStateHandle()
+        val vm = SearchViewModel(SearchTracksUseCase(songs, mockk()), store, saved, mockk(), links)
+        try {
+            vm.searchState.launchIn(backgroundScope)
+            vm.biliState.launchIn(backgroundScope)
+            val short = "https://b23.tv/abcdE"
+            vm.onQueryChange("【音乐】 $short?from=private")
+            advanceTimeBy(1000)
+            coVerify(exactly = 0) { links.resolve(any()) }
+            coVerify(exactly = 0) { songs.searchBili(any(), any()) }
+            assertEquals(short, saved.get<String>("search_query"))
+            assertTrue(vm.resolveShortLink(short))
+            advanceTimeBy(1000)
+            assertEquals("BILIBILI", saved.get<String>("search_source"))
+            coVerify(exactly = 1) { links.resolve(any()) }
+            coVerify(exactly = 1) { songs.searchBili("BV1abcDE1234?p=2", 1) }
+            coVerify(exactly = 0) { songs.searchNetease(any()) }
+            verify(exactly = 0) { songs.searchSources(any()) }
+        } finally {
+            vm.viewModelScope.cancel()
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    fun localAndStaleShortLinksCannotReplaceTheNewSearch() = runTest {
+        val store = mockk<SearchHistoryStore>(relaxed = true)
+        every { store.history } returns flowOf(emptyList())
+        val links = mockk<ShortLinkResolver>()
+        val destination = CompletableDeferred<String>()
+        coEvery { links.resolve(any()) } coAnswers { destination.await() }
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val saved = SavedStateHandle()
+        val vm = SearchViewModel(SearchTracksUseCase(mockk(), mockk()), store, saved, mockk(), links)
+        try {
+            val short = "https://163cn.tv/12345"
+            vm.onSourceChange(SearchSource.LOCAL)
+            vm.onQueryChange(short)
+            assertFalse(vm.resolveShortLink(short))
+            coVerify(exactly = 0) { links.resolve(any()) }
+            vm.onSourceChange(SearchSource.ALL)
+            val result = async { vm.resolveShortLink(short) }
+            runCurrent()
+            vm.onSourceChange(SearchSource.BILIBILI)
+            vm.onQueryChange("晴天")
+            vm.onQueryChange(short)
+            destination.complete("https://music.163.com/song?id=1")
+            assertFalse(result.await())
+            coVerify(exactly = 1) { links.resolve(any()) }
+            assertEquals("BILIBILI", saved.get<String>("search_source"))
+            assertEquals(short, saved.get<String>("search_query"))
+        } finally {
+            vm.viewModelScope.cancel()
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
     fun cloudShareOnlyReachesItsOwnCatalogAndKeepsNoTrackingId() = runTest {
         val songs = mockk<MusicRepository>()
         val store = mockk<SearchHistoryStore>(relaxed = true)
@@ -44,7 +115,7 @@ class SearchViewModelTest {
         coEvery { songs.searchNetease(any()) } returns Outcome.Success(emptyList())
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val saved = SavedStateHandle()
-        val vm = SearchViewModel(SearchTracksUseCase(songs, mockk()), store, saved, mockk())
+        val vm = SearchViewModel(SearchTracksUseCase(songs, mockk()), store, saved, mockk(), mockk())
         try {
             vm.searchState.launchIn(backgroundScope)
             vm.biliState.launchIn(backgroundScope)
@@ -72,7 +143,7 @@ class SearchViewModelTest {
         coEvery { songs.searchBili(any(), any()) } returns Outcome.Success(BiliPage(emptyList(), false))
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val saved = SavedStateHandle()
-        val vm = SearchViewModel(SearchTracksUseCase(songs, mockk()), store, saved, mockk())
+        val vm = SearchViewModel(SearchTracksUseCase(songs, mockk()), store, saved, mockk(), mockk())
         try {
             vm.uiState.launchIn(backgroundScope)
             vm.searchState.launchIn(backgroundScope)

@@ -1,4 +1,12 @@
 package com.example.freemusic.domain.model
 
-/** 只代表这次请求取得的媒体头部，不表示已播放完整首歌。 */
-enum class AudioStatus { RESPONDED, UNAVAILABLE, FAILED }
+/** 状态只代表本次检测。取得媒体头部不能证明整首都能播放。 */
+enum class AudioStatus {
+    RESPONDED,
+    UNAVAILABLE,
+    RESTRICTED,
+    LIMITED,
+    INCOMPLETE,
+    TIMED_OUT,
+    FAILED,
+}

@@ -1,5 +1,7 @@
 package com.example.freemusic.ui.settings
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -21,21 +23,32 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.freemusic.BuildConfig
 import com.example.freemusic.R
 import com.example.freemusic.data.repository.MusicSite
 import com.example.freemusic.data.repository.SourceCheck
 import com.example.freemusic.domain.model.Track
+import com.example.freemusic.player.PlaybackTraffic
+import com.example.freemusic.player.PlaybackUsage
+import com.example.freemusic.player.dataSize
 import com.example.freemusic.settings.AppSettings
 import com.example.freemusic.settings.ThemeMode
 import com.example.freemusic.ui.components.ResponsiveLazyColumn
 import com.example.freemusic.ui.components.SectionTitle
+import com.example.freemusic.ui.labelRes
 import com.example.freemusic.ui.theme.LocalAppPalette
 
 @Composable
@@ -50,6 +63,7 @@ fun SettingsScreen(
     checks: Map<MusicSite, SourceCheck>? = null,
     onInspect: () -> Unit = {},
     onPlaySample: (Track) -> Unit = {},
+    traffic: PlaybackTraffic? = null,
 ) {
     val palette = LocalAppPalette.current
 
@@ -90,6 +104,7 @@ fun SettingsScreen(
         }
 
         item("source-diagnostic") { SourceCard(checks, onInspect, onPlaySample) }
+        if (traffic != null) item("traffic") { TrafficCard(traffic) }
 
         if (dynamicColorSupported) {
             item {
@@ -217,7 +232,27 @@ private fun SourceCard(checks: Map<MusicSite, SourceCheck>?, inspect: () -> Unit
         )
         if (checks != null) {
             MusicSite.entries.forEach { site -> SourceRow(site, checks[site], play) }
+            if (!running) CopySourceReport(checks)
         }
+    }
+}
+
+@Composable
+private fun CopySourceReport(checks: Map<MusicSite, SourceCheck>) {
+    val context = LocalContext.current
+    var copied by remember(checks) { mutableStateOf(false) }
+    val title = stringResource(R.string.sources_title)
+    val rows = MusicSite.entries.map { site -> "${site.label} · ${checks.getValue(site).summary()}" }
+    val report = (listOf("$title · ${BuildConfig.VERSION_NAME}") + rows).joinToString("\n")
+    TextButton(
+        onClick = {
+            val clipboard = context.getSystemService(ClipboardManager::class.java)
+            clipboard?.setPrimaryClip(ClipData.newPlainText(title, report))
+            copied = clipboard != null
+        },
+        modifier = Modifier.fillMaxWidth().testTag("copy-checks"),
+    ) {
+        Text(stringResource(if (copied) R.string.sources_copied else R.string.sources_copy))
     }
 }
 
@@ -246,8 +281,24 @@ private fun SourceCheck.summary(): String {
     }
     val audio = when {
         sample == null -> R.string.sources_audio_skip
-        responded -> R.string.sources_audio_yes
-        else -> R.string.sources_audio_no
+        else -> status?.labelRes() ?: R.string.sources_audio_no
     }
     return stringResource(lookup) + " · " + stringResource(audio)
+}
+
+@Composable
+private fun TrafficCard(traffic: PlaybackTraffic) {
+    val usage by remember(traffic) { traffic.observe() }.collectAsStateWithLifecycle(PlaybackUsage())
+    SettingsCard {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.traffic_title), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+            TextButton(onClick = traffic::clear, enabled = usage.total > 0) { Text(stringResource(R.string.traffic_clear)) }
+        }
+        Text(stringResource(R.string.traffic_amount, usage.total.dataSize(), usage.bili.dataSize()))
+        Text(
+            stringResource(R.string.traffic_note),
+            style = MaterialTheme.typography.bodySmall,
+            color = LocalAppPalette.current.textSecondary,
+        )
+    }
 }

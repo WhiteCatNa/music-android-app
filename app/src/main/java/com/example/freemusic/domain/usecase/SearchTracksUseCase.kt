@@ -4,6 +4,7 @@ import com.example.freemusic.domain.model.NeteaseLink
 import com.example.freemusic.domain.model.Outcome
 import com.example.freemusic.domain.model.SearchSource
 import com.example.freemusic.domain.model.SearchState
+import com.example.freemusic.domain.repository.AudioInspector
 import com.example.freemusic.domain.repository.LocalMusicSource
 import com.example.freemusic.domain.repository.LocalPage
 import com.example.freemusic.domain.repository.MusicRepository
@@ -25,6 +26,8 @@ constructor(
 ) {
     suspend operator fun invoke(query: String, source: SearchSource, localEnabled: Boolean): SearchState =
         results(query, source, localEnabled).last()
+
+    internal fun versionFinder(inspector: AudioInspector) = FindVersions(musicRepository, localMusicSource, inspector)
 
     suspend fun searchBili(query: String, page: Int) = musicRepository.searchBili(query, page)
 
@@ -50,7 +53,10 @@ constructor(
         if (source == SearchSource.NETEASE) {
             return when (val result = musicRepository.searchNetease(query)) {
                 is Outcome.Failure -> SearchState.Error(result.error, query)
-                is Outcome.Success -> if (result.data.isEmpty()) SearchState.Empty(query) else SearchState.Results(result.data)
+                is Outcome.Success -> {
+                    val playlist = NeteaseLink.parse(query)?.takeIf { it.playlist }?.number
+                    if (result.data.isEmpty()) SearchState.Empty(query) else SearchState.Results(result.data, playlist = playlist)
+                }
             }
         }
         return when (val result = musicRepository.searchBili(query, 1)) {

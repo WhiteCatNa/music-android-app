@@ -1,7 +1,10 @@
 package com.example.freemusic.data.remote
 
+import com.example.freemusic.domain.model.AudioStatus
 import com.example.freemusic.domain.model.BiliAudioRef
 import com.example.freemusic.domain.model.BiliCatalog
+import com.example.freemusic.domain.model.BiliMusicRef
+import com.example.freemusic.domain.model.BiliSource
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -16,7 +19,7 @@ import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
 
-data class BiliAudioStream(val primary: String, val backup: String?)
+data class BiliAudioStream(val primary: String, val backup: String?, val size: Long? = null)
 
 internal fun Throwable?.isConnectionFailure() = this is UnknownHostException || this is SocketException || this is SocketTimeoutException
 
@@ -45,19 +48,25 @@ class BiliAudioApi @Inject constructor(client: OkHttpClient) {
 
     // 在 Media3 的加载线程调用。播放清单可能含有视频地址，只有 dash.audio 可以交给播放器。
     @Throws(IOException::class)
-    fun resolve(song: BiliAudioRef): BiliAudioStream {
+    fun resolve(song: BiliSource): BiliAudioStream = when (song) {
+        is BiliAudioRef -> resolveVideo(song)
+        is BiliMusicRef -> BiliMusicAudio(http).resolve(song)
+    }
+
+    private fun resolveVideo(song: BiliAudioRef): BiliAudioStream {
         val curated = BiliCatalog.byId[song.id]
         if (!song.valid || (curated != null && curated.ref != song)) unavailable()
         val info = request("web-interface/view?bvid=${song.bvid}", song)
-        val cid = info.optLong("cid")
-        if (!info.isPublicSong(song) || cid <= 0L) unavailable()
-        if (curated == null && !info.isMusicVideo()) unavailable()
+        if (info.restricted()) unavailable(AudioStatus.RESTRICTED)
+        if (!info.permitsAudio(song.bvid) || info.optJSONObject("owner")?.optLong("mid") != song.publisherId) unavailable()
+        val cid = info.songCid(song, curated != null)
         val fields = mapOf("bvid" to song.bvid, "cid" to cid.toString(), "fnval" to "16", "fnver" to "0")
         val key = webKey(song)
         val parameters = webParameters(fields, key, System.currentTimeMillis() / 1000)
         val query = parameters.entries.joinToString("&") { "${it.key}=${it.value}" }
         val data = request("player/wbi/playurl?$query", song)
-        return audioOnly(data, maxOf(info.optInt("duration"), song.seconds))
+        val seconds = if (song.part == null) maxOf(info.optInt("duration"), song.seconds) else song.seconds
+        return audioOnly(data, seconds)
     }
 
     private fun request(path: String, song: BiliAudioRef): JSONObject {
@@ -67,6 +76,7 @@ class BiliAudioApi @Inject constructor(client: OkHttpClient) {
             .header("Accept", "application/json")
             .build()
         return http.newCall(request).execute().use { response ->
+            checkAudioResponse(response.code)
             if (!response.isSuccessful) unavailable()
             val source = response.body?.source() ?: unavailable()
             if (source.request(MAX_METADATA_BYTES + 1)) unavailable()
@@ -76,28 +86,43 @@ class BiliAudioApi @Inject constructor(client: OkHttpClient) {
                 throw FileNotFoundException("Invalid audio metadata").apply { initCause(error) }
             }
             val code = body.optInt("code", -1)
-            if (code != 0 && !(path == "web-interface/nav" && code == -101)) unavailable()
-            body.optJSONObject("data") ?: unavailable()
+            if (code != 0 && !(path == "web-interface/nav" && code == -101)) denied(code)
+            val data = body.optJSONObject("data") ?: unavailable()
+            if (!data.isNull("v_voucher")) throw AudioAccess(AudioStatus.LIMITED)
+            data
         }
     }
 
-    private fun JSONObject.isPublicSong(song: BiliAudioRef): Boolean {
-        val rights = optJSONObject("rights") ?: return false
-        return optString("bvid") == song.bvid &&
-            optJSONObject("owner")?.optLong("mid") == song.publisherId &&
-            optInt("state", -1) == 0 &&
-            rights.allowsAudio() &&
-            optInt("videos", 1) == 1 &&
-            !enabled("is_upower_exclusive") &&
-            !enabled("is_charging_arc") &&
-            optInt("duration") in (song.seconds - TOLERANCE_SECONDS)..(song.seconds + TOLERANCE_SECONDS)
+    private fun denied(code: Int): Nothing {
+        val reason = when (code) {
+            -352, -412, -509 -> AudioStatus.LIMITED
+            -101, -403, -10403 -> AudioStatus.RESTRICTED
+            else -> AudioStatus.UNAVAILABLE
+        }
+        throw AudioAccess(reason)
+    }
+
+    private fun JSONObject.songCid(song: BiliAudioRef, known: Boolean): Long {
+        if (song.part != null) {
+            if (albumSongs().none { it.ref == song }) unavailable()
+            return song.part.cid
+        }
+        val validDuration = optInt("duration") in (song.seconds - TOLERANCE_SECONDS)..(song.seconds + TOLERANCE_SECONDS)
+        val cid = optLong("cid")
+        if (!validDuration || optInt("videos", 1) != 1 || cid <= 0) unavailable()
+        if (!known && !isMusicVideo()) unavailable()
+        return cid
     }
 
     private fun audioOnly(data: JSONObject, duration: Int): BiliAudioStream {
+        if (data.enabled("is_preview")) unavailable(AudioStatus.INCOMPLETE)
+        if (data.enabled("is_drm")) unavailable(AudioStatus.RESTRICTED)
         val dash = data.optJSONObject("dash") ?: unavailable()
         val minimum = duration - TOLERANCE_SECONDS
-        if (data.enabled("is_preview") || data.enabled("is_drm") || !data.isNull("v_voucher")) unavailable()
-        if (data.optLong("timelength") < minimum * 1000L || dash.optInt("duration") < minimum) unavailable()
+        val maximum = duration + TOLERANCE_SECONDS
+        if (data.optLong("timelength") !in minimum * 1000L..maximum * 1000L || dash.optInt("duration") !in minimum..maximum) {
+            unavailable(AudioStatus.INCOMPLETE)
+        }
 
         val audio = dash.optJSONArray("audio") ?: unavailable()
         return (0 until audio.length()).asSequence()
@@ -114,9 +139,11 @@ class BiliAudioApi @Inject constructor(client: OkHttpClient) {
         val primary = optString("baseUrl").ifBlank { optString("base_url") }.trustedAudio() ?: return null
         val others = optJSONArray("backupUrl") ?: optJSONArray("backup_url")
         val backup = (0 until (others?.length() ?: 0)).asSequence().mapNotNull { others?.optString(it)?.trustedAudio() }
-            .firstOrNull { it != primary }
+            .firstOrNull { it != primary && it.mediaName() == primary.mediaName() }
         return rate to BiliAudioStream(primary, backup)
     }
+
+    private fun String.mediaName() = substringBefore('?').substringAfterLast('/')
 
     private fun String.trustedAudio(): String? {
         val url = toHttpUrlOrNull() ?: return null
@@ -128,7 +155,7 @@ class BiliAudioApi @Inject constructor(client: OkHttpClient) {
 
     private fun JSONObject.enabled(key: String) = optBoolean(key) || optInt(key) != 0
 
-    private fun unavailable(): Nothing = throw FileNotFoundException("No complete public audio track")
+    private fun unavailable(reason: AudioStatus = AudioStatus.UNAVAILABLE): Nothing = throw AudioAccess(reason)
 
     private companion object {
         const val MAX_METADATA_BYTES = 1024L * 1024

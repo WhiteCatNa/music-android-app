@@ -45,6 +45,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.freemusic.R
 import com.example.freemusic.domain.model.BiliCatalog
+import com.example.freemusic.domain.model.BiliLink
 import com.example.freemusic.domain.model.Track
 import com.example.freemusic.ui.theme.LocalAppPalette
 
@@ -139,6 +140,9 @@ internal fun BiliCollection(
         }
         key(filter) {
             LazyColumn(Modifier.fillMaxWidth().padding(horizontal = 16.dp).testTag("bili-list")) {
+                if (filter.isNotBlank() && tracks.isNotEmpty()) {
+                    item("publishers") { PublisherLinks(tracks, onSearch) }
+                }
                 items(tracks, key = { it.id }) { track ->
                     TrackRow(
                         track,
@@ -156,6 +160,23 @@ internal fun BiliCollection(
                         isPlaying = playing,
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PublisherLinks(tracks: List<Track>, onSearch: (String) -> Unit) {
+    val publishers = remember(tracks) { tracks.mapNotNull { BiliCatalog.byId[it.id] }.distinctBy { it.publisherId } }
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        items(publishers, key = { it.publisherId }) { song ->
+            val account = BiliLink.Publisher(song.publisherId).canonical
+            TextButton(
+                onClick = { onSearch(account) },
+                modifier = Modifier.testTag("bili-publisher-${song.publisherId}"),
+            ) {
+                Text(stringResource(R.string.bili_publisher, song.publisher))
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, modifier = Modifier.size(18.dp))
             }
         }
     }

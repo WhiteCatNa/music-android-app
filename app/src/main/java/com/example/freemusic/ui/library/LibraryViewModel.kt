@@ -7,6 +7,7 @@ import com.example.freemusic.domain.model.Playlist
 import com.example.freemusic.domain.model.Track
 import com.example.freemusic.domain.repository.DownloadRepository
 import com.example.freemusic.domain.repository.LibraryRepository
+import com.example.freemusic.settings.FinishedStore
 import com.example.freemusic.ui.UiMessage
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
@@ -27,14 +28,18 @@ data class LibraryUiState(
     val downloadedTracks: List<Track> = emptyList(),
     val selected: Playlist? = null,
     val tracks: List<Track> = emptyList(),
+    val finished: List<Track> = emptyList(),
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class LibraryViewModel
 @Inject
-constructor(private val libraryRepository: LibraryRepository, downloadRepository: DownloadRepository) :
-    ViewModel() {
+constructor(
+    private val libraryRepository: LibraryRepository,
+    downloadRepository: DownloadRepository,
+    private val finished: FinishedStore,
+) : ViewModel() {
     private val selection = MutableStateFlow<Long?>(null)
     val message = MutableStateFlow<UiMessage?>(null)
     val playlists = libraryRepository.observePlaylists().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -47,10 +52,13 @@ constructor(private val libraryRepository: LibraryRepository, downloadRepository
         selection.flatMapLatest { id ->
             if (id == null) flowOf(null) else libraryRepository.observePlaylistTracks(id).map { id to it }
         },
-    ) { favorites, lists, saved, detail ->
+        finished.songs,
+    ) { favorites, lists, saved, detail, completed ->
         val selected = lists.find { it.id == detail?.first }
-        LibraryUiState(favorites, lists, saved, selected, detail?.second.orEmpty())
+        LibraryUiState(favorites, lists, saved, selected, detail?.second.orEmpty(), completed)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), LibraryUiState())
+
+    fun clearFinished() = change { finished.clear() }
 
     fun select(id: Long?) {
         selection.value = id
@@ -69,6 +77,15 @@ constructor(private val libraryRepository: LibraryRepository, downloadRepository
     private suspend fun add(id: Long, name: String, track: Track) {
         val added = libraryRepository.addToPlaylist(id, track)
         message.value = UiMessage.of(if (added) R.string.track_added_to_playlist else R.string.track_already_added, listOf(name))
+    }
+
+    fun saveCollection(name: String, tracks: List<Track>, playlistId: Long? = null) = change {
+        val count = libraryRepository.saveCollection(name, tracks, playlistId)
+        message.value = if (count == 0) {
+            UiMessage.of(R.string.collection_unchanged)
+        } else {
+            UiMessage.of(R.string.collection_saved, listOf(name, count))
+        }
     }
 
     fun deletePlaylist(playlist: Playlist) = change {
