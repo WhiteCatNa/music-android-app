@@ -11,7 +11,7 @@
 
 上图为 Compose 测试画面，普通音频使用虚构歌曲和示例平台标记。实际搜索结果取决于音乐服务、地区和网络。另见[小屏续播](docs/screenshots/small.png)、[小屏播放页](docs/screenshots/player-small.png)及[播放队列](docs/screenshots/queue.png)。
 
-[1.9.1 更新与测试记录](docs/release-1.9.1.md) · [按发布者找歌](docs/screenshots/publisher.png) · [音频投稿](docs/screenshots/publisher-audio.png) · [保存公开歌单](docs/screenshots/collection.png) · [换一个版本](docs/screenshots/versions.png) · [听完记录](docs/screenshots/finished.png) · [1.9 更新记录](docs/release-1.9.md)
+[1.9.2 更新与测试记录](docs/release-1.9.2.md) · [按发布者找歌](docs/screenshots/publisher.png) · [音频投稿](docs/screenshots/publisher-audio.png) · [保存公开歌单](docs/screenshots/collection.png) · [换一个版本](docs/screenshots/versions.png) · [听完记录](docs/screenshots/finished.png) · [1.9 更新记录](docs/release-1.9.md)
 
 ## 快速开始
 
@@ -20,7 +20,7 @@
 3. 起播失败时，打开播放页，点「搜其他版本」。核对演唱者后点「换这首」，队列前后的歌保持不变。需要自己改关键词时点「手动搜索」。
 4. 从「资料库 → 听完」找回这台设备上完整播过的版本。在线授权会变，重播时仍要能访问对应平台。
 
-内置 87 条精选是历史投稿目录。App 不附带歌手录音，不自动下载，尚未在中国大陆实测具体歌曲的原唱身份及免费整曲可用性。
+在[搜歌索引（CSV）](docs/search-index.csv)中，复制作品编号或发布账号的查询词即可在 App 中搜索。内置 87 条精选是历史投稿目录。App 不附带歌手录音，不自动下载，尚未在中国大陆实测具体歌曲的原唱身份及免费整曲可用性。
 
 ## 自己搜歌
 
@@ -40,7 +40,7 @@
 
 | 想找的内容 | 推荐输入 | 说明 |
 | --- | --- | --- |
-| 发布账号的视频投稿 | UID1745584728 晴天 | 可直接粘贴 UP 主主页。只查音乐区，播放只取音轨 |
+| 发布账号的视频投稿 | UID1745584728 晴天 | 可直接粘贴 UP 主主页。只显示音乐投稿，播放只取音轨 |
 | 发布账号的音频投稿 | UID789/au 海风 | 也支持空间的 audio 或 upload/audio 链接。可选填关键词，在手机上按标题逐页筛选 |
 | 公开音乐收藏夹 | ml123456 | 支持空间收藏夹中含 fid 的链接，以及 list/ml… 和 medialist/play/ml… 链接 |
 | 音乐专辑中的单曲 | BV 号或带 ?p=2 的视频链接 | 有曲名的分 P 会拆成单曲，指定 p 时只显示对应一首 |

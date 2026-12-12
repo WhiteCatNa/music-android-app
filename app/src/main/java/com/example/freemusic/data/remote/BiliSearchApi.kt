@@ -29,9 +29,10 @@ interface BiliSearchApi {
     @GET("x/space/wbi/arc/search")
     suspend fun publications(@Header("Cookie") visitor: String?, @QueryMap(encoded = true) parameters: Map<String, String>): ResponseBody
 
+    // 视频投稿查询用 mid，音频区的独立接口用 uid。
     @Streaming
     @GET("audio/music-service/web/song/upper?ps=30&order=1")
-    suspend fun audioPublications(@Query("mid") mid: Long, @Query("pn") page: Int): ResponseBody
+    suspend fun audioPublications(@Query("uid") uid: Long, @Query("pn") page: Int): ResponseBody
 
     @Streaming
     @GET("x/v3/fav/resource/list?ps=20&tid=3&order=mtime&type=0&platform=web")

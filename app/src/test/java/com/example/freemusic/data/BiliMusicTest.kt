@@ -107,7 +107,8 @@ class BiliMusicTest {
         val request = requests.single()
         assertEquals("api.bilibili.com", request.url.host)
         assertEquals("/audio/music-service/web/song/upper", request.url.encodedPath)
-        assertEquals("789", request.url.queryParameter("mid"))
+        assertEquals("789", request.url.queryParameter("uid"))
+        assertNull(request.url.queryParameter("mid"))
         assertEquals("30", request.url.queryParameter("ps"))
         assertEquals("1", request.url.queryParameter("order"))
         assertNull(request.header("Cookie"))
@@ -126,8 +127,23 @@ class BiliMusicTest {
         assertTrue(missing.tracks.isEmpty())
         assertTrue(missing.hasMore)
         assertTrue(requireNotNull(source.search("UID777/au", 1).getOrNull()).tracks.isEmpty())
-        assertTrue(requests.all { it.url.queryParameterNames == setOf("ps", "pn", "mid", "order") })
+        assertTrue(requests.all { it.url.queryParameterNames == setOf("ps", "pn", "uid", "order") })
         assertEquals(3, requests.size)
+    }
+
+    @Test
+    fun publisherAudioMatchesThePublicSpaceRequestExample() = runBlocking {
+        // 空间音频示例的查询参数为 uid=8047632。视频投稿的 mid 在此接口上不能替代 uid。
+        uploads = """{"code":0,"data":{"pageCount":1,"pageSize":30,"curPage":1,"totalSize":1,
+            "data":[{"id":257709,"uid":8047632,"uname":"哔哩哔哩弹幕网","title":"与你同行",
+            "duration":301,"statistic":{"sid":257709},"attr":null,"limit":null,"limitdesc":null}]}}"""
+        val hit = requireNotNull(source.search("https://space.bilibili.com/8047632/audio", 1).getOrNull()).tracks.single()
+        val request = requests.single()
+        assertEquals("8047632", request.url.queryParameter("uid"))
+        assertEquals("1", request.url.queryParameter("pn"))
+        assertEquals(BiliMusicRef(257709, 8047632, 301), BiliSource.restore(hit.id, hit.streamUrl))
+        assertTrue(request.url.isHttps)
+        assertEquals(4, request.url.querySize)
     }
 
     @Test
