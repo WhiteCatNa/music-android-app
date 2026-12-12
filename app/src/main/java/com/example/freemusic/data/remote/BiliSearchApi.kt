@@ -30,6 +30,10 @@ interface BiliSearchApi {
     suspend fun publications(@Header("Cookie") visitor: String?, @QueryMap(encoded = true) parameters: Map<String, String>): ResponseBody
 
     @Streaming
+    @GET("audio/music-service/web/song/upper?ps=30&order=1")
+    suspend fun audioPublications(@Query("mid") mid: Long, @Query("pn") page: Int): ResponseBody
+
+    @Streaming
     @GET("x/v3/fav/resource/list?ps=20&tid=3&order=mtime&type=0&platform=web")
     suspend fun favorites(@Query("media_id") id: Long, @Query("pn") page: Int): ResponseBody
 

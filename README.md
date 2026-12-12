@@ -11,7 +11,7 @@
 
 上图为 Compose 测试画面，普通音频使用虚构歌曲和示例平台标记。实际搜索结果取决于音乐服务、地区和网络。另见[小屏续播](docs/screenshots/small.png)、[小屏播放页](docs/screenshots/player-small.png)及[播放队列](docs/screenshots/queue.png)。
 
-[1.9 更新与测试记录](docs/release-1.9.md) · [按发布者找歌](docs/screenshots/publisher.png) · [保存公开歌单](docs/screenshots/collection.png) · [换一个版本](docs/screenshots/versions.png) · [听完记录](docs/screenshots/finished.png) · [1.8 更新记录](docs/release-1.8.md)
+[1.9.1 更新与测试记录](docs/release-1.9.1.md) · [按发布者找歌](docs/screenshots/publisher.png) · [音频投稿](docs/screenshots/publisher-audio.png) · [保存公开歌单](docs/screenshots/collection.png) · [换一个版本](docs/screenshots/versions.png) · [听完记录](docs/screenshots/finished.png) · [1.9 更新记录](docs/release-1.9.md)
 
 ## 快速开始
 
@@ -40,14 +40,17 @@
 
 | 想找的内容 | 推荐输入 | 说明 |
 | --- | --- | --- |
-| 发布账号的音乐投稿 | UID1745584728 晴天 | 也可只输入 UID 加账号数字或粘贴 UP 主主页，选填关键词 |
-| 公开音乐收藏夹 | ml123456 | 支持空间收藏夹中含 fid 的链接，以及 medialist/play/ml… 链接 |
+| 发布账号的视频投稿 | UID1745584728 晴天 | 可直接粘贴 UP 主主页。只查音乐区，播放只取音轨 |
+| 发布账号的音频投稿 | UID789/au 海风 | 也支持空间的 audio 或 upload/audio 链接。可选填关键词，在手机上按标题逐页筛选 |
+| 公开音乐收藏夹 | ml123456 | 支持空间收藏夹中含 fid 的链接，以及 list/ml… 和 medialist/play/ml… 链接 |
 | 音乐专辑中的单曲 | BV 号或带 ?p=2 的视频链接 | 有曲名的分 P 会拆成单曲，指定 p 时只显示对应一首 |
 | B 站音频区 | au123456 或 am123456 | AU 表示音频单曲，AM 表示音频歌单。也支持对应的完整链接 |
 
 点「存为歌单」可保存已加载的公开列表。可继续翻页后再保存到同名歌单，已在歌单中的曲目不会重复添加。只存曲目信息，播放仍需要网络。
 
-按发布账号找歌时，如果投稿查询失败且当前还没有加载到歌曲，App 会按账号和关键词从[本机精选](docs/screenshots/publisher-fallback.png)中找。可以继续检测、保存曲目，或者点「重试」重新获取在线投稿。播放始终需要网络和平台许可。平台正常返回空结果时，不会混入本机精选。
+按发布账号找歌时，点「看音频投稿」或「看视频投稿」即可切换，账号和关键词会保留。各账号的两个列表彼此独立，有些 UP 主只发布过视频。音频投稿按页查询，每次最多取 30 条。列表里权限未标明的歌曲，点「检测音轨」或播放时要先通过单曲核验。
+
+视频投稿查询失败且当前还没有加载到歌曲时，App 会按账号和关键词从[本机精选](docs/screenshots/publisher-video.png)中找。可以继续检测、保存曲目，或者点「重试」重新获取在线投稿。音频投稿查询失败或平台正常返回空结果时，不会混入本机精选。播放始终需要网络和平台许可。
 
 - 「全部」和「在线」会同时显示匹配的精选曲目和 B 站在线结果。点「查看更多」能切到 B 站完整列表，点「加载更多 B 站音乐」能继续查下一页。普通投稿按 BV 号去重，同一专辑的不同分 P 分别保留。
 - 在「歌手精选」中选好歌手或输入关键词，点「去 B 站搜」就能带着当前搜索词查找目录外的作品。

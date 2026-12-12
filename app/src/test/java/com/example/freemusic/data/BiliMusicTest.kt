@@ -15,6 +15,7 @@ import com.example.freemusic.domain.model.AudioStatus
 import com.example.freemusic.domain.model.BiliLink
 import com.example.freemusic.domain.model.BiliMusicRef
 import com.example.freemusic.domain.model.BiliSource
+import com.example.freemusic.domain.model.MusicShare
 import com.example.freemusic.domain.model.Outcome
 import com.example.freemusic.domain.model.getOrNull
 import com.example.freemusic.player.AudioDataSource
@@ -50,6 +51,9 @@ class BiliMusicTest {
     private val item = """{"id":123,"uid":789,"title":"海风","duration":96,"author":"星野","uname":"星野工作室",
         "statistic":{"sid":123},"attr":0,"limit":0,"limitdesc":""}"""
     private val music = """{"code":0,"data":$item}"""
+    private val listing = item.substringBefore("\"attr\"") + """"attr":null,"limit":null,"limitdesc":null}"""
+    private var uploads = """{"code":0,"data":{"pageCount":2,"pageSize":30,"curPage":1,
+        "data":[$listing,$listing,${listing.replace("789", "456")}]}}"""
     private val original = "https://a.bilivideo.com/ugaxcode/123-192k.m4a"
     private val mirror = original.replace("a.bilivideo", "b.bilivideo")
     private val reply = """{"code":0,"data":{"sid":123,"type":1,"size":${file.size},"cdns":["$original","$mirror"]}}"""
@@ -66,6 +70,7 @@ class BiliMusicTest {
         requests += req
         val response = Response.Builder().protocol(Protocol.HTTP_1_1).message("test").code(200).request(req)
         val body = when (req.url.encodedPath) {
+            "/audio/music-service/web/song/upper" -> uploads.toResponseBody()
             "/audio/music-service-c/web/song/info" -> info.toResponseBody()
             "/audio/music-service-c/web/song/of-menu" -> menu.toResponseBody()
             "/audio/music-service-c/web/url" -> manifest.toResponseBody()
@@ -83,6 +88,88 @@ class BiliMusicTest {
     private val search = NetworkModule.provideBiliSearchApi(client)
     private val source = BiliSearch(search, BiliSearchSession(search), Dispatchers.IO)
     private val api = BiliAudioApi(client)
+
+    @Test
+    fun publisherAudioLinksUseOnlyTheAccountAndReadOnePageAtATime() = runBlocking {
+        val link = "https://space.bilibili.com/789/upload/audio?share=tracking"
+        assertEquals("UID789/au", MusicShare.fromIntent("投稿列表 $link"))
+        assertEquals("UID789/au", BiliLink.parse("https://space.bilibili.com/789/audio/")?.canonical)
+        assertEquals("UID789/au 海风", BiliLink.parse("uid789/AU  海风")?.canonical)
+        assertNull(MusicShare.fromIntent("UID789/au 海风"))
+        val page = requireNotNull(source.search(link, 1).getOrNull())
+        val track = page.tracks.single().toEntity().toDomain()
+        assertEquals(ref, BiliSource.restore(track.id, track.streamUrl))
+        assertEquals("海风", track.title)
+        assertEquals("UP 主 · 星野工作室", track.artist)
+        assertEquals("星野工作室 · 音频投稿", page.collection)
+        assertTrue(page.hasMore)
+        assertFalse(track.downloadAllowed)
+        val request = requests.single()
+        assertEquals("api.bilibili.com", request.url.host)
+        assertEquals("/audio/music-service/web/song/upper", request.url.encodedPath)
+        assertEquals("789", request.url.queryParameter("mid"))
+        assertEquals("30", request.url.queryParameter("ps"))
+        assertEquals("1", request.url.queryParameter("order"))
+        assertNull(request.header("Cookie"))
+        assertFalse(request.url.toString().contains("tracking"))
+        uploads = uploads.replace("\"curPage\":1", "\"curPage\":2")
+        assertFalse(requireNotNull(source.search("UID789/au", 2).getOrNull()).hasMore)
+        assertEquals("2", requests.last().url.queryParameter("pn"))
+        assertTrue(source.search("UID789/au", 1) is Outcome.Failure)
+    }
+
+    @Test
+    fun audioPublicationTermsFilterTitlesOnDeviceWithoutOpeningSongs() = runBlocking {
+        val hits = requireNotNull(source.search("UID789/au 海 风", 1).getOrNull())
+        assertEquals(ref.id, hits.tracks.single().id)
+        val missing = requireNotNull(source.search("UID789/au 海 其他", 1).getOrNull())
+        assertTrue(missing.tracks.isEmpty())
+        assertTrue(missing.hasMore)
+        assertTrue(requireNotNull(source.search("UID777/au", 1).getOrNull()).tracks.isEmpty())
+        assertTrue(requests.all { it.url.queryParameterNames == setOf("ps", "pn", "mid", "order") })
+        assertEquals(3, requests.size)
+    }
+
+    @Test
+    fun unknownPublicationRightsAreNeverEnoughToOpenAnAudioStream() = runBlocking {
+        val entry = requireNotNull(source.search("UID789/au", 1).getOrNull()).tracks.single()
+        val restored = requireNotNull(BiliMusicRef.restore(entry.id, entry.streamUrl))
+        info = """{"code":0,"data":$listing}"""
+        assertThrows(FileNotFoundException::class.java) { api.resolve(restored) }
+        assertTrue(requireNotNull(source.search("au123", 1).getOrNull()).tracks.isEmpty())
+        menu = """{"code":0,"data":{"curPage":1,"pageSize":30,"pageCount":1,"data":[$listing]}}"""
+        assertTrue(requireNotNull(source.search("am123", 1).getOrNull()).tracks.isEmpty())
+        assertTrue(requests.none { it.url.encodedPath.endsWith("/url") || it.header("Range") != null })
+        info = music
+        assertEquals(original, api.resolve(restored).primary)
+        assertEquals(listOf("bytes=0-4095", "bytes=24860-25585"), requests.mapNotNull { it.header("Range") })
+    }
+
+    @Test
+    fun publisherAudioDropsHiddenMismatchedAndRestrictedMetadata() = runBlocking {
+        val blocked = listOf(
+            listing.replace("\"attr\":null", "\"attr\":1"),
+            listing.replace("\"limit\":null", "\"limit\":1"),
+            listing.replace("\"limitdesc\":null", "\"limitdesc\":\"restricted\""),
+            listing.replace("\"attr\":null,", ""),
+            listing.replace("\"id\":123", "\"id\":123,\"is_self_view\":true"),
+            listing.replace("\"id\":123", "\"id\":123,\"is_preview\":true"),
+            listing.replace("\"id\":123", "\"id\":123,\"is_steins_gate\":1"),
+            listing.replace("\"sid\":123", "\"sid\":124"),
+            listing.replace("96", "30"),
+            listing.replace("海风", "翻唱"),
+            listing.replace("\"星野工作室\"", "null"),
+            listing.replace("\"海风\"", "null"),
+            item.replace("\"limit\":0", "\"limit\":0.5"),
+        )
+        uploads = """{"code":0,"data":{"curPage":1,"pageSize":30,"pageCount":1,"data":[${blocked.joinToString()}]}}"""
+        assertTrue(requireNotNull(source.search("UID789/au", 1).getOrNull()).tracks.isEmpty())
+        uploads = """{"code":0,"data":{"curPage":1,"pageSize":30,"pageCount":0,"totalSize":0,"data":null}}"""
+        assertTrue(requireNotNull(source.search("UID789/au", 1).getOrNull()).tracks.isEmpty())
+        uploads = """{"code":-403}"""
+        assertTrue(source.search("UID789/au", 1) is Outcome.Failure)
+        assertTrue(requests.all { it.url.encodedPath.endsWith("song/upper") })
+    }
 
     @Test
     fun sharedAudioSongRoundTripsAndRevalidatesTheNativeM4aWithTwoSmallRanges() = runBlocking {

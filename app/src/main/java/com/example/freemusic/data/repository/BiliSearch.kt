@@ -3,6 +3,7 @@ package com.example.freemusic.data.repository
 import com.example.freemusic.data.remote.BiliSearchApi
 import com.example.freemusic.data.remote.BiliSearchSession
 import com.example.freemusic.data.remote.audioMenu
+import com.example.freemusic.data.remote.audioPublications
 import com.example.freemusic.data.remote.audioSong
 import com.example.freemusic.data.remote.favoritesPage
 import com.example.freemusic.data.remote.publicationPage
@@ -31,6 +32,8 @@ class BiliSearch @Inject constructor(
         val link = BiliLink.parse(text)
         when {
             page !in 1..50 || text.isBlank() -> BiliPage(emptyList(), false)
+            link is BiliLink.Publisher && link.audio ->
+                api.audioPublications(link.mid, page).readMetadata().audioPublications(link, page)
             link is BiliLink.Publisher -> session.publishes(link, page).publicationPage(link.mid, page)
             link is BiliLink.Audio && link.menu -> api.menu(link.number, page).readMetadata().audioMenu(link.number, page)
             link is BiliLink.Audio && page == 1 -> api.song(link.number).readMetadata().audioSong(link.number)

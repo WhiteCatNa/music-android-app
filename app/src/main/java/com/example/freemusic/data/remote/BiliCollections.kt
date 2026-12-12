@@ -32,7 +32,10 @@ internal fun JSONObject.publicationPage(mid: Long, page: Int): BiliPage {
 internal fun JSONObject.favoritesPage(id: Long, page: Int): BiliPage {
     val data = successData()
     val info = data.optJSONObject("info")?.takeIf {
-        it.optLong("id") == id && it.optInt("state", -1) == 0 && it.optInt("attr", -1) == 0
+        // 文件夹的 attr 是位标记，最低位表示私密。自建的公开收藏夹也可能为 22 或 54。
+        val flags = it.optString("attr").toIntOrNull() ?: return@takeIf false
+        val isPublic = flags >= 0 && (flags and 1) == 0
+        isPublic && !it.restricted() && it.optString("id").toLongOrNull() == id && it.optString("state") == "0"
     } ?: throw IOException("No public folder")
     val title = info.optString("title").plain().take(80)
     val media = data.optJSONArray("medias")
@@ -42,7 +45,8 @@ internal fun JSONObject.favoritesPage(id: Long, page: Int): BiliPage {
 }
 
 private fun JSONObject.favorite(): Track? {
-    val single = optInt("type") == 2 && optInt("page") == 1 && optInt("attr", -1) == 0
+    // 收藏项的 attr 单独描述稿件状态。仅接受状态正常、单分 P 的视频投稿。
+    val single = optString("type") == "2" && optString("page") == "1" && optString("attr") == "0"
     if (!single || restricted()) return null
     val owner = optJSONObject("upper")
     val publisher = owner?.optString("name").orEmpty().plain()

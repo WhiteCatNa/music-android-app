@@ -936,6 +936,55 @@ class SourceScreenTest : MusicScreenFixture() {
     }
 
     @Test
+    fun switchingPublisherSectionsPreservesAccountAndKeywordsAndOnlySavesVisibleAudio() {
+        val videoQuery = "UID789 海风"
+        val audioQuery = "UID789/au 海风"
+        val query = mutableStateOf(videoQuery)
+        val songs = tracks.take(3).mapIndexed { i, song ->
+            song.copy(
+                id = "bilibili-au${101 + i}",
+                title = listOf("海风", "海风吹来", "海风里的夏天")[i],
+                artist = "UP 主 · 星野工作室",
+                streamUrl = "biliaudio://au/${101 + i}/789/242",
+                durationMs = 242000L,
+                downloadAllowed = false,
+            )
+        }
+        var saved = emptyList<Track>()
+        compose.setContent {
+            FreeMusicTheme {
+                WithNavigation(Destination.SEARCH) {
+                    val bili = if (query.value == audioQuery) {
+                        BiliSearchState(audioQuery, songs, collection = "星野工作室 · 音频投稿")
+                    } else {
+                        BiliSearchState(videoQuery, failed = true)
+                    }
+                    SearchScreen(
+                        inspect = { error("unexpected probe") },
+                        state = SearchUiState(query = query.value, source = SearchSource.BILIBILI),
+                        searchState = SearchState.Idle, bili = bili,
+                        downloadStates = emptyMap(), favorites = emptySet(), recommendations = emptyList(),
+                        onFavorite = {}, onAdd = {}, onQueryChange = { query.value = it }, onClearQuery = {},
+                        onSourceChange = {}, onRequestLocalPermission = {}, onBiliPage = {},
+                        onPlay = { _, _ -> error("unexpected playback") },
+                        onHistorySelected = {}, onClearHistory = {}, onLoadMore = {}, onRetry = {},
+                        onSaveCollection = { _, tracks -> saved = tracks },
+                    )
+                }
+            }
+        }
+        compose.onNodeWithText("看音频投稿").performClick()
+        compose.onNodeWithText("星野工作室 · 音频投稿").assertIsDisplayed()
+        assertEquals(audioQuery, query.value)
+        capture("publisher-audio")
+        compose.onNodeWithTag("save-collection").performClick()
+        assertEquals(songs, saved)
+        compose.onNodeWithText("看视频投稿").performClick()
+        compose.onNodeWithText("看音频投稿").assertIsDisplayed()
+        assertEquals(videoQuery, query.value)
+    }
+
+    @Test
     fun savesOnlyTheDisplayedCollectionWithoutStartingPlayback() {
         val songs = tracks.mapIndexed { index, track ->
             track.copy(

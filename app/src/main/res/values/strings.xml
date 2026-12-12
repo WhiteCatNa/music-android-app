@@ -113,6 +113,12 @@
     <string name="bili_more">查看更多</string>
     <string name="bili_load_more">加载更多 B 站音乐</string>
     <string name="bili_publisher">查看「%1$s」的音乐投稿</string>
+    <string name="bili_publisher_video_hint">视频投稿 · 只播放音频</string>
+    <string name="bili_publisher_audio_hint">音频区 · 约 86 MB/小时</string>
+    <string name="bili_publisher_audio_filter">按标题逐页筛选 · 约 86 MB/小时</string>
+    <string name="bili_show_audio">看音频投稿</string>
+    <string name="bili_show_music">看视频投稿</string>
+    <string name="bili_page_no_match">当前页没有匹配的歌曲，试试下一页。</string>
     <string name="bili_lookup">去 B 站搜</string>
     <string name="bili_loading">正在搜索 B 站音乐…</string>
     <string name="bili_search_failed">B 站搜索暂不可用</string>

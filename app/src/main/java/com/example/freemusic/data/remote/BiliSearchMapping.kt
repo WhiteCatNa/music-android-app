@@ -89,6 +89,9 @@ internal fun JSONObject.restricted() = listOf(
     "is_charging_arc",
     "is_upower_exclusive",
     "is_stein_gate",
+    "is_steins_gate",
+    "is_self_view",
+    "is_private",
 ).any { flag(it) } ||
     optJSONObject("rights")?.allowsAudio() == false
 

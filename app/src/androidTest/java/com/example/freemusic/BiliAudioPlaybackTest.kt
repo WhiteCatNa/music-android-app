@@ -42,6 +42,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 /** 使用独立测试 APK 内合成的静音分片，拦截清单与媒体请求，全程无需联网。 */
 @androidx.annotation.OptIn(UnstableApi::class)
@@ -50,7 +51,7 @@ class BiliAudioPlaybackTest {
     private val mirror = "https://alt.bilivideo.com/track-30216.m4s"
     private val opened = CopyOnWriteArrayList<String>()
     private val failed = AtomicBoolean(false)
-    private val resumed = AtomicBoolean(false)
+    private val firstMirrorByte = AtomicReference<Long?>(null)
     private val traffic = PlaybackTraffic()
 
     private fun metadata(): BiliAudioApi {
@@ -156,7 +157,7 @@ class BiliAudioPlaybackTest {
             val start = range?.substringBefore('-')?.toIntOrNull() ?: 0
             val end = minOf(range?.substringAfter('-')?.toIntOrNull() ?: bytes.lastIndex, bytes.lastIndex)
             if (uri == mirror && failed.get()) {
-                if (!resumed.getAndSet(true)) check(start.toLong() == interruptAt)
+                firstMirrorByte.compareAndSet(null, start.toLong())
             } else {
                 check(uri == target)
             }
@@ -206,12 +207,15 @@ class BiliAudioPlaybackTest {
                 player.setMediaItem(MediaItem.Builder().setMediaId(track.id).setUri(track.streamUrl).setCustomCacheKey(track.id).build())
                 player.prepare()
                 player.play()
+                // silent-aac.m4s 的字节 4096 位于 4.53 秒附近。先播过断点，再拖动，避免跳过断流。
+                val minimumPosition = if (interruptAt != null) 5_000L else 50L
                 withTimeout(45_000L) {
-                    while (!player.isPlaying || player.currentPosition < 50L) {
+                    while (!player.isPlaying || player.currentPosition < minimumPosition) {
                         player.playerError?.let { throw it }
                         delay(80)
                     }
                 }
+                assertEquals("首次续播的字节位置", interruptAt, firstMirrorByte.get())
                 assertTrue(player.currentTracks.isTypeSelected(C.TRACK_TYPE_AUDIO))
                 assertFalse(player.currentTracks.containsType(C.TRACK_TYPE_VIDEO))
                 if (wholeFile) {
@@ -236,7 +240,7 @@ class BiliAudioPlaybackTest {
                 assertTrue(usage.total > 0)
                 assertEquals(usage.total, usage.song)
                 assertEquals(if (track.isBiliAudio) usage.total else 0L, usage.bili)
-                assertEquals(interruptAt != null, resumed.get())
+                assertEquals(interruptAt, firstMirrorByte.get())
                 assertEquals(if (interruptAt == null) setOf(target) else setOf(target, mirror), opened.toSet())
             } finally {
                 player.release()

@@ -148,9 +148,12 @@ fun SearchScreen(
 
         curatedResults(biliTracks, currentId, playing, favorites, onBiliCatalog, onPlay, onFavorite, onAdd)
         if (remote != null) {
+            val link = BiliLink.parse(remote.query)
+            biliLinkHeader(link, onQueryChange)
             val matches = remote.tracks.filterNot { hit -> biliTracks.any { it.id == hit.id } }
             biliOnline(
                 remote,
+                link,
                 matches,
                 onlyBili,
                 biliTracks.isNotEmpty(),
@@ -432,6 +435,44 @@ private fun ResultsHeading(results: SearchState.Results, query: String, hasBili:
     }
 }
 
+private fun LazyListScope.biliLinkHeader(link: BiliLink?, search: (String) -> Unit) {
+    if (link is BiliLink.Publisher) {
+        item("publisher-section") { PublisherSection(link, search) }
+    }
+    if (link is BiliLink.Audio) {
+        item("native-audio-usage") {
+            Text(
+                stringResource(R.string.bili_native_rate),
+                style = MaterialTheme.typography.bodySmall,
+                color = LocalAppPalette.current.textSecondary,
+            )
+        }
+    }
+}
+
+@Composable
+private fun PublisherSection(link: BiliLink.Publisher, search: (String) -> Unit) {
+    val hint = when {
+        !link.audio -> R.string.bili_publisher_video_hint
+        link.keyword.isNotBlank() -> R.string.bili_publisher_audio_filter
+        else -> R.string.bili_publisher_audio_hint
+    }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            stringResource(hint),
+            modifier = Modifier.weight(1f),
+            style = MaterialTheme.typography.bodySmall,
+            color = LocalAppPalette.current.textSecondary,
+        )
+        TextButton(
+            onClick = { search(link.copy(audio = !link.audio).canonical) },
+            modifier = Modifier.testTag("publisher-switch"),
+        ) {
+            Text(stringResource(if (link.audio) R.string.bili_show_music else R.string.bili_show_audio))
+        }
+    }
+}
+
 @Composable
 private fun CollectionHeading(name: String, save: () -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -450,6 +491,7 @@ private fun CollectionHeading(name: String, save: () -> Unit) {
 
 private fun LazyListScope.biliOnline(
     state: BiliSearchState,
+    link: BiliLink?,
     tracks: List<Track>,
     dedicated: Boolean,
     hasPicks: Boolean,
@@ -459,18 +501,8 @@ private fun LazyListScope.biliOnline(
     row: @Composable (Track) -> Unit,
 ) {
     val more = tracks.size > 3 || state.hasMore
-    val link = BiliLink.parse(state.query)
     if (state.fromCatalog) {
         item("publisher-fallback") { BiliRetry(R.string.bili_publisher_fallback, nextPage) }
-    }
-    if (link is BiliLink.Audio) {
-        item("native-audio-usage") {
-            Text(
-                stringResource(R.string.bili_native_rate),
-                style = MaterialTheme.typography.bodySmall,
-                color = LocalAppPalette.current.textSecondary,
-            )
-        }
     }
     if (tracks.isNotEmpty()) {
         item("bili-live-header") {
@@ -500,13 +532,19 @@ private fun LazyListScope.biliOnline(
                 color = LocalAppPalette.current.textSecondary,
             )
             state.failed -> BiliRetry(R.string.bili_search_failed, nextPage)
-            state.hasMore && (dedicated || tracks.isEmpty()) -> {
-                TextButton(onClick = nextPage, modifier = Modifier.fillMaxWidth().testTag("bili-more")) {
-                    Text(stringResource(R.string.bili_load_more))
-                }
-            }
+            state.hasMore && (dedicated || tracks.isEmpty()) -> BiliLoadMore(tracks.isEmpty() && link != null, nextPage)
             dedicated && tracks.isEmpty() && !hasPicks -> EmptyBiliResults(state.query, link)
         }
+    }
+}
+
+@Composable
+private fun BiliLoadMore(noMatch: Boolean, nextPage: () -> Unit) {
+    if (noMatch) {
+        Text(stringResource(R.string.bili_page_no_match), style = MaterialTheme.typography.bodyMedium)
+    }
+    TextButton(onClick = nextPage, modifier = Modifier.fillMaxWidth().testTag("bili-more")) {
+        Text(stringResource(R.string.bili_load_more))
     }
 }
 

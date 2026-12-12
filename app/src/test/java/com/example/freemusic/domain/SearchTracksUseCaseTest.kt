@@ -86,6 +86,8 @@ class SearchTracksUseCaseTest {
         assertEquals(20, cached("https://space.bilibili.com/1745584728").tracks.size)
         assertEquals("说好不哭", cached("UID1745584728 周董 說好不哭").tracks.single().title)
         assertTrue(cached("UID1745584728 平行世界").tracks.isEmpty())
+        assertTrue(cached("UID1745584728/au").tracks.isEmpty())
+        assertTrue(cached("https://space.bilibili.com/1745584728/upload/audio").tracks.isEmpty())
         assertTrue(cached("UID1 最伟大的作品").tracks.isEmpty())
         assertTrue(cached("ml1745584728").tracks.isEmpty())
     }

@@ -16,6 +16,7 @@ import com.example.freemusic.di.NetworkModule
 import com.example.freemusic.domain.model.BiliAudioRef
 import com.example.freemusic.domain.model.BiliCatalog
 import com.example.freemusic.domain.model.BiliLink
+import com.example.freemusic.domain.model.MusicShare
 import com.example.freemusic.domain.model.Outcome
 import com.example.freemusic.domain.model.getOrNull
 import com.example.freemusic.player.AudioResolver
@@ -197,10 +198,51 @@ class BiliSearchTest {
     }
 
     @Test
+    fun customPublicFoldersReadThePrivacyBitAndKeepItemStatusSeparate() = runBlocking {
+        val original = folder
+        val hidden = entry.replace(id, "BV1abcDE1235").replace("\"attr\":0", "\"attr\":1")
+        for (flags in listOf(0, 2, 22, 54)) {
+            folder = original.replaceFirst("\"attr\":0", "\"attr\":$flags").replace("$entry,$entry", "$entry,$hidden")
+            val page = requireNotNull(source.search("ml123456", 1).getOrNull()) { "flags=$flags" }
+            assertEquals("夜间听歌", page.collection)
+            assertEquals(listOf("bilibili-$id"), page.tracks.map { it.id })
+        }
+        assertTrue(requests.all { it.header("Cookie") == null && it.url.encodedPath.endsWith("fav/resource/list") })
+    }
+
+    @Test
+    fun privateOrInvalidFolderFlagsCannotBeCoercedToPublic() = runBlocking {
+        val original = folder
+        for (flags in listOf("1", "3", "23", "55", "-2", "0.5", "null", "4294967296", "true", "\"bad\"")) {
+            folder = original.replaceFirst("\"attr\":0", "\"attr\":$flags")
+            assertTrue("flags=$flags", source.search("ml123456", 1) is Outcome.Failure)
+        }
+        folder = original.replaceFirst("\"attr\":0,", "")
+        assertTrue(source.search("ml123456", 1) is Outcome.Failure)
+        folder = original.replaceFirst("\"state\":0", "\"state\":0.5")
+        assertTrue(source.search("ml123456", 1) is Outcome.Failure)
+    }
+
+    @Test
+    fun currentFolderLinksKeepOnlyTheListIdAndIgnoreIndividualVideoParameters() = runBlocking {
+        val url = "https://www.bilibili.com/list/ml123456?bvid=BV1abcDE5555&spm_id_from=123"
+        assertEquals("ml123456", MusicShare.fromIntent("分享歌单 $url"))
+        assertEquals("ml123456", BiliLink.parse("https://m.bilibili.com/list/ml123456/")?.canonical)
+        assertEquals("夜间听歌", source.search(url, 1).getOrNull()?.collection)
+        val request = requests.single()
+        assertEquals("123456", request.url.queryParameter("media_id"))
+        assertNull(request.url.queryParameter("bvid"))
+        assertFalse(request.url.toString().contains("spm"))
+        assertNull(MusicShare.fromIntent("https://www.bilibili.com.invalid/list/ml123456"))
+        assertNull(BiliLink.parse("https://www.bilibili.com/list/ml123456/more"))
+    }
+
+    @Test
     fun privateDeletedOrWrongFoldersAreRejectedAndHiddenItemsNeverBecomeTracks() = runBlocking {
         val original = folder
         for (bad in listOf(
             original.replaceFirst("\"attr\":0", "\"attr\":1"),
+            original.replaceFirst("\"attr\":0", "\"attr\":22,\"is_private\":true"),
             original.replaceFirst("\"state\":0", "\"state\":-1"),
             original.replace("123456", "654321"),
             """{"code":-403}""",
@@ -212,6 +254,8 @@ class BiliSearchTest {
             entry.replace("\"page\":1", "\"page\":3"),
             entry.replace("\"type\":2", "\"type\":21"),
             entry.replace("\"attr\":0", "\"attr\":9"),
+            entry.replace("\"attr\":0", "\"attr\":0.25"),
+            entry.replace("\"attr\":0", "\"attr\":0,\"is_self_view\":true"),
             entry.replace("242", "31"),
             entry.replace("乐队《清风》官方 MV", "街景"),
             entry.replace("官方 MV", "翻唱"),

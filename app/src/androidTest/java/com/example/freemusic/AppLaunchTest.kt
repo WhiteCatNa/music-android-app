@@ -163,7 +163,8 @@ class AppLaunchTest {
             )
         }
         try {
-            composeRule.runOnUiThread { tracks.forEach { player.play(it, tracks) } }
+            // 等首页完成首次布局后再连续点播，三个请求仍在同一帧发出。
+            composeRule.runOnIdle { tracks.forEach { player.play(it, tracks) } }
             val playing = runBlocking {
                 withTimeout(WAIT_TIMEOUT_MS) {
                     player.state.first { it.currentTrack in tracks && it.isPlaying && !it.isBuffering && it.positionMs > 0L }
@@ -192,7 +193,7 @@ class AppLaunchTest {
         try {
             database.trackDao().upsert(track.toEntity())
             database.downloadDao().upsert(DownloadEntity(track.id, DownloadStatus.COMPLETED, 100, file.absolutePath, bytes, bytes, 1))
-            composeRule.runOnUiThread { player.play(track, listOf(track)) }
+            composeRule.runOnIdle { player.play(track, listOf(track)) }
             withTimeout(WAIT_TIMEOUT_MS) {
                 val initial = player.state.first {
                     it.currentTrack == track && it.isPlaying && !it.isBuffering && it.positionMs > 0
@@ -226,7 +227,7 @@ class AppLaunchTest {
         val before = version.copy(id = "before-${audio.name}")
         val after = version.copy(id = "after-${audio.name}")
         try {
-            composeRule.runOnUiThread { player.play(missing, listOf(before, missing, after)) }
+            composeRule.runOnIdle { player.play(missing, listOf(before, missing, after)) }
             withTimeout(WAIT_TIMEOUT_MS) { player.state.first { it.currentTrack == missing && it.failure != null } }
             composeRule.runOnUiThread { player.replaceCurrent(missing.id, version) }
             val fixed = withTimeout(WAIT_TIMEOUT_MS) {
@@ -393,7 +394,7 @@ class AppLaunchTest {
             putExtra(android.content.Intent.EXTRA_TEXT, shared as CharSequence)
         }
         try {
-            composeRule.runOnUiThread { player.play(current, queue) }
+            composeRule.runOnIdle { player.play(current, queue) }
             val before = withTimeout(WAIT_TIMEOUT_MS) {
                 player.state.first { it.currentTrack == current && it.isPlaying && !it.isBuffering && it.positionMs > 0L }
             }

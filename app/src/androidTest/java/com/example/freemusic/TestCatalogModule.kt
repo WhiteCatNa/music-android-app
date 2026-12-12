@@ -1,5 +1,7 @@
 package com.example.freemusic
 
+import androidx.core.net.toUri
+import androidx.test.platform.app.InstrumentationRegistry
 import com.example.freemusic.data.SampleMusicRepository
 import com.example.freemusic.data.remote.searchPage
 import com.example.freemusic.data.repository.eligibleSongs
@@ -7,13 +9,19 @@ import com.example.freemusic.di.CatalogModule
 import com.example.freemusic.domain.model.AudioStatus
 import com.example.freemusic.domain.model.BiliPage
 import com.example.freemusic.domain.model.Outcome
+import com.example.freemusic.domain.model.Track
+import com.example.freemusic.domain.model.TrackSource
+import com.example.freemusic.domain.model.map
 import com.example.freemusic.domain.repository.AudioInspector
 import com.example.freemusic.domain.repository.MusicRepository
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.components.SingletonComponent
 import dagger.hilt.testing.TestInstallIn
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.io.File
 import javax.inject.Singleton
 
 @Module
@@ -22,6 +30,27 @@ import javax.inject.Singleton
     replaces = [CatalogModule::class],
 )
 object TestCatalogModule {
+    // 沿用示例目录的标题和搜索逻辑。首页播放、封面和通知不应访问真实的站点。
+    private val sampleUri by lazy {
+        val runner = InstrumentationRegistry.getInstrumentation()
+        val file = File(runner.targetContext.cacheDir, "catalog-test.mp3")
+        runner.context.assets.open("silent-stream.mp3").use { input ->
+            file.outputStream().use { output -> input.copyTo(output) }
+        }
+        file.toUri().toString()
+    }
+
+    private fun Track.fixture() = copy(
+        durationMs = 75_000,
+        streamUrl = sampleUri,
+        artworkUrl = "",
+        licenseName = "测试音频",
+        licenseUrl = "",
+        downloadAllowed = false,
+        downloadUrl = null,
+        source = TrackSource.LOCAL,
+    )
+
     @Provides
     fun provideInspector(): AudioInspector = AudioInspector { track ->
         if (track.id == "netease-123") AudioStatus.RESPONDED else AudioStatus.UNAVAILABLE
@@ -29,7 +58,17 @@ object TestCatalogModule {
 
     @Provides
     @Singleton
-    fun provideMusicRepository(): MusicRepository = object : MusicRepository by SampleMusicRepository() {
+    fun provideMusicRepository(): MusicRepository = object : MusicRepository {
+        private val samples = SampleMusicRepository()
+
+        override suspend fun getFeaturedTracks() = searchTracks("")
+
+        override suspend fun searchTracks(query: String) = withContext(Dispatchers.IO) {
+            samples.searchTracks(query).map { tracks -> tracks.map { it.fixture() } }
+        }
+
+        override suspend fun getTrack(id: String) = withContext(Dispatchers.IO) { samples.getTrack(id)?.fixture() }
+
         override suspend fun searchNetease(query: String) = Outcome.Success(
             if (query == "Ocean" ||
                 query == "https://music.163.com/song?id=123"

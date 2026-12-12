@@ -25,6 +25,7 @@ data class BiliSearchState(
 internal fun BiliSearchState.withPublisherFallback(): BiliSearchState {
     if (!failed || tracks.isNotEmpty()) return this
     val link = BiliLink.parse(query) as? BiliLink.Publisher ?: return this
+    if (link.audio) return this
     val candidates = if (link.keyword.isBlank()) BiliCatalog.songs else BiliCatalog.matches(link.keyword)
     val picks = candidates.filter { it.publisherId == link.mid }
     if (picks.isEmpty()) return this
@@ -45,7 +46,7 @@ internal fun SearchTracksUseCase.biliPages(text: String, requests: Flow<String>)
                 state.copy(
                     tracks = (state.tracks + result.data.tracks).distinctBy { it.id },
                     hasMore = result.data.hasMore,
-                    collection = result.data.collection,
+                    collection = state.collection?.takeIf { state.tracks.isNotEmpty() } ?: result.data.collection,
                     failed = false,
                 )
             }
