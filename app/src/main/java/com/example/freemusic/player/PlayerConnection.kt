@@ -1,37 +1,38 @@
 package com.example.freemusic.player
 
-import android.content.ComponentName
 import android.content.Context
-import androidx.core.content.ContextCompat
+import android.util.Log
 import androidx.core.net.toUri
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
-import androidx.media3.session.SessionToken
 import com.example.freemusic.di.ApplicationScope
+import com.example.freemusic.di.DefaultDispatcher
 import com.example.freemusic.di.MainDispatcher
 import com.example.freemusic.domain.model.PlaybackError
 import com.example.freemusic.domain.model.PlayerState
 import com.example.freemusic.domain.model.RepeatMode
 import com.example.freemusic.domain.model.Track
-import com.example.freemusic.domain.repository.DownloadRepository
 import com.example.freemusic.domain.repository.LibraryRepository
 import dagger.hilt.android.qualifiers.ApplicationContext
-import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import java.io.File
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -46,7 +47,8 @@ class PlayerConnection
 @Inject
 constructor(
     @ApplicationContext private val context: Context,
-    private val downloadRepository: DownloadRepository,
+    private val store: PlaybackStore,
+    @DefaultDispatcher private val background: CoroutineDispatcher,
     private val libraryRepository: LibraryRepository,
     @ApplicationScope private val scope: CoroutineScope,
     @MainDispatcher private val mainDispatcher: CoroutineDispatcher,
@@ -54,8 +56,11 @@ constructor(
     private val mutableState = MutableStateFlow(PlayerState())
     val state: StateFlow<PlayerState> = mutableState.asStateFlow()
 
-    private val controllerReady = CompletableDeferred<MediaController>()
-    private var controller: MediaController? = null
+    private val link = ControllerLink(context, ::attach) {
+        stopProgressTicker()
+        mutableState.update { it.copy(isPlaying = false, isBuffering = false) }
+    }
+    private var selection: Job? = null
 
     /** 与播放器媒体项一一对应的领域队列，用 mediaId 关联。 */
     private var queue: List<Track> = emptyList()
@@ -66,6 +71,8 @@ constructor(
         object : Player.Listener {
             override fun onEvents(player: Player, events: Player.Events) {
                 syncFromPlayer()
+                if (player.playbackState == Player.STATE_ENDED) lastRecordedTrackId = null
+                if (player.isPlaying) recordCurrentPlayback()
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -73,9 +80,7 @@ constructor(
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                // 自动切歌也走这里，所以界面上的曲目信息不会停留在上一首。
-                syncFromPlayer()
-                recordCurrentPlayback()
+                lastRecordedTrackId = null
             }
 
             override fun onPlayerError(error: PlaybackException) {
@@ -84,28 +89,31 @@ constructor(
         }
 
     init {
-        connect()
+        scope.launch { store.observe(state) }
+        withController { /* 只恢复队列，不自动播放。 */ }
     }
 
-    private fun connect() {
-        val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
-        val future = MediaController.Builder(context, token).buildAsync()
-        future.addListener(
-            {
-                runCatching { future.get() }
-                    .onSuccess { mediaController ->
-                        controller = mediaController
-                        mediaController.addListener(listener)
-                        controllerReady.complete(mediaController)
-                        syncFromPlayer()
-                    }.onFailure { error ->
-                        mutableState.update {
-                            it.copy(error = PlaybackError.Unknown("SESSION_CONNECT_FAILED", error.message))
-                        }
-                    }
-            },
-            ContextCompat.getMainExecutor(context),
-        )
+    private suspend fun attach(player: MediaController) {
+        if (player.mediaItemCount == 0) {
+            val saved = state.value.takeIf { it.currentTrack != null } ?: store.restore()
+            if (saved != null) {
+                val items = buildItems(saved.queue)
+                queue = saved.queue
+                player.setMediaItems(items, saved.currentIndex, saved.positionMs)
+                player.shuffleModeEnabled = saved.shuffleEnabled
+                player.repeatMode = when (saved.repeatMode) {
+                    RepeatMode.ONE -> Player.REPEAT_MODE_ONE
+                    RepeatMode.ALL -> Player.REPEAT_MODE_ALL
+                    RepeatMode.OFF -> Player.REPEAT_MODE_OFF
+                }
+            }
+        } else {
+            val ids = List(player.mediaItemCount) { player.getMediaItemAt(it).mediaId }
+            if (queue.map { it.id } != ids) queue = libraryRepository.getTracks(ids)
+        }
+        player.addListener(listener)
+        syncFromPlayer()
+        if (player.isPlaying) startProgressTicker()
     }
 
     fun play(track: Track, tracks: List<Track>) {
@@ -114,40 +122,82 @@ constructor(
         // 而不是像早期实现那样静默从队列第一首开始播。
         val (resolvedQueue, resolvedIndex) = if (startIndex >= 0) tracks to startIndex else listOf(track) to 0
 
-        scope.launch(mainDispatcher) {
-            val mediaController = controllerReady.await()
-            val items = resolvedQueue.map { it.toMediaItem() }
+        selection?.cancel()
+        selection = execute { mediaController ->
+            val items = buildItems(resolvedQueue)
+            currentCoroutineContext().ensureActive()
+            if (link.current !== mediaController) return@execute
             queue = resolvedQueue
             mutableState.update { it.copy(error = null) }
             mediaController.setMediaItems(items, resolvedIndex, C.TIME_UNSET)
             mediaController.prepare()
             mediaController.play()
-            recordCurrentPlayback()
         }
     }
 
-    fun togglePlayPause() = withController { if (it.isPlaying) it.pause() else it.play() }
+    /** 只追加到队尾，不替换媒体项，不打断正在播放的歌曲。 */
+    fun append(track: Track, onResult: (Boolean) -> Unit) {
+        val pending = selection
+        execute { player ->
+            pending?.join()
+            if (link.current !== player || selection !== pending) return@execute
+            if (queue.any { it.id == track.id }) {
+                onResult(false)
+                return@execute
+            }
+            val item = track.toMediaItem()
+            if (player.playbackState == Player.STATE_ENDED || player.mediaItemCount == 0) player.pause()
+            player.addMediaItem(item)
+            queue = queue + track
+            syncFromPlayer()
+            onResult(true)
+        }
+    }
 
-    fun pause() = withController { it.pause() }
+    fun togglePlayPause() = withController {
+        if (it.isPlaying || (it.playbackState == Player.STATE_BUFFERING && it.playWhenReady)) {
+            it.pause()
+        } else {
+            if (it.playbackState == Player.STATE_ENDED) it.seekToDefaultPosition()
+            if (it.playbackState == Player.STATE_IDLE) it.prepare()
+            it.play()
+        }
+    }
+
+    fun pause() {
+        selection?.cancel()
+        withController { it.pause() }
+    }
 
     fun resume() = withController { it.play() }
 
     /** 交给播放器自己切换媒体项，保留无缝衔接，也不会重建整个队列。 */
-    fun skipNext() = withController { if (it.hasNextMediaItem()) it.seekToNextMediaItem() }
+    fun skipNext() = withController {
+        if (it.hasNextMediaItem()) it.moveAfterError { seekToNextMediaItem() }
+    }
+
+    private fun Player.moveAfterError(move: Player.() -> Unit) {
+        val failed = playerError != null
+        move()
+        if (failed) {
+            prepare()
+            play()
+        }
+    }
 
     fun skipPrevious() = withController {
         if (it.currentPosition > RESTART_THRESHOLD_MS || !it.hasPreviousMediaItem()) {
             it.seekTo(0)
         } else {
-            it.seekToPreviousMediaItem()
+            it.moveAfterError { seekToPreviousMediaItem() }
         }
     }
 
     fun seekTo(positionMs: Long) = withController { it.seekTo(positionMs.coerceAtLeast(0)) }
 
     fun seekToFraction(fraction: Float) = withController {
-        val duration = it.duration
-        if (duration != C.TIME_UNSET && duration > 0) {
+        val duration = it.duration.takeIf { ms -> ms > 0 } ?: state.value.durationMs
+        if (duration > 0) {
             it.seekTo((duration * fraction.coerceIn(0f, 1f)).toLong())
         }
     }
@@ -155,6 +205,7 @@ constructor(
     fun playAt(index: Int) = withController {
         if (index in queue.indices) {
             it.seekTo(index, 0L)
+            if (it.playbackState == Player.STATE_IDLE) it.prepare()
             it.play()
         }
     }
@@ -172,19 +223,32 @@ constructor(
 
     fun removeFromQueue(index: Int) = withController { mediaController ->
         if (index !in queue.indices) return@withController
-        mediaController.removeMediaItem(index)
+        if (queue.size == 1) return@withController
         queue = queue.toMutableList().apply { removeAt(index) }
+        mediaController.removeMediaItem(index)
         syncFromPlayer()
     }
 
     fun clearError() = mutableState.update { it.copy(error = null) }
 
     private fun withController(block: (MediaController) -> Unit) {
-        scope.launch(mainDispatcher) { block(controllerReady.await()) }
+        execute { block(it) }
+    }
+
+    private fun execute(block: suspend (MediaController) -> Unit): Job = scope.launch(mainDispatcher) {
+        try {
+            block(link.get())
+        } catch (error: CancellationException) {
+            currentCoroutineContext().ensureActive()
+            mutableState.update { it.copy(error = PlaybackError.Unknown("SESSION_CANCELLED", error.message)) }
+        } catch (error: Exception) {
+            Log.w("PlayerConnection", "播放指令失败", error)
+            mutableState.update { it.copy(error = PlaybackError.Unknown("SESSION_FAILED", error.message)) }
+        }
     }
 
     private fun syncFromPlayer() {
-        val player = controller ?: return
+        val player = link.current ?: return
         val index = player.currentMediaItemIndex
         val current =
             queue.getOrNull(index)
@@ -196,15 +260,15 @@ constructor(
                 currentTrack = current,
                 queue = queue,
                 currentIndex = if (queue.isEmpty()) -1 else index,
-                isPlaying = player.isPlaying,
+                isPlaying = player.isPlaying || (player.playbackState == Player.STATE_BUFFERING && player.playWhenReady),
                 isBuffering = player.playbackState == Player.STATE_BUFFERING,
-                positionMs = player.currentPosition.coerceAtLeast(0L),
+                positionMs = if (player.playbackState == Player.STATE_ENDED) 0L else player.currentPosition.coerceAtLeast(0L),
                 durationMs = reportedDuration ?: current?.durationMs ?: 0L,
                 bufferedPositionMs = player.bufferedPosition.coerceAtLeast(0L),
                 shuffleEnabled = player.shuffleModeEnabled,
                 repeatMode = player.repeatMode.toDomainRepeatMode(),
                 hasNext = player.hasNextMediaItem(),
-                hasPrevious = player.hasPreviousMediaItem(),
+                hasPrevious = current != null,
             )
         }
     }
@@ -214,7 +278,7 @@ constructor(
         progressJob =
             scope.launch(mainDispatcher) {
                 while (isActive) {
-                    val player = controller ?: break
+                    val player = link.current ?: break
                     mutableState.update {
                         it.copy(
                             positionMs = player.currentPosition.coerceAtLeast(0L),
@@ -235,28 +299,41 @@ constructor(
         val track = mutableState.value.currentTrack ?: return
         if (track.id == lastRecordedTrackId) return
         lastRecordedTrackId = track.id
-        scope.launch { libraryRepository.recordPlayback(track) }
+        scope.launch {
+            try {
+                libraryRepository.recordPlayback(track)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                Log.w("PlayerConnection", "未能记录播放历史", error)
+            }
+        }
     }
 
-    private suspend fun Track.toMediaItem(): MediaItem {
-        val localPath = downloadRepository.playableLocalPath(id)
-        val uri = if (localPath != null) File(localPath).toUri() else streamUrl.toUri()
-        return MediaItem
-            .Builder()
-            .setMediaId(id)
-            .setUri(uri)
-            .setMediaMetadata(
-                MediaMetadata
-                    .Builder()
-                    .setTitle(title)
-                    .setArtist(artist)
-                    .setAlbumTitle(album)
-                    .setArtworkUri(artworkUrl.takeIf { it.isNotBlank() }?.toUri())
-                    .setIsBrowsable(false)
-                    .setIsPlayable(true)
-                    .build(),
-            ).build()
+    private suspend fun buildItems(tracks: List<Track>): List<MediaItem> = withContext(background) {
+        tracks.map {
+            ensureActive()
+            it.toMediaItem()
+        }
     }
+
+    @androidx.annotation.OptIn(UnstableApi::class)
+    private fun Track.toMediaItem(): MediaItem = MediaItem
+        .Builder()
+        .setMediaId(id)
+        .setUri(streamUrl.toUri())
+        .setCustomCacheKey(if (isLocal) null else id)
+        .setMediaMetadata(
+            MediaMetadata
+                .Builder()
+                .setTitle(title)
+                .setArtist(artist)
+                .setAlbumTitle(album)
+                .setArtworkUri(artworkUrl.takeIf { it.isNotBlank() }?.toUri())
+                .setIsBrowsable(false)
+                .setIsPlayable(true)
+                .build(),
+        ).build()
 
     private companion object {
         const val PROGRESS_INTERVAL_MS = 500L

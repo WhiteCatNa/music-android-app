@@ -14,7 +14,7 @@ fun screenWidthDp(): Int = LocalConfiguration.current.screenWidthDp
 @ReadOnlyComposable
 fun screenHorizontalPadding(): Dp = when (val width = screenWidthDp()) {
     in 0 until 360 -> 14.dp
-    in 360 until 600 -> 20.dp
+    in 360 until 600 -> 18.dp
     in 600 until 840 -> 28.dp
     else -> if (width > 0) 32.dp else 20.dp
 }
@@ -46,4 +46,4 @@ fun responsiveCoverSize(): Dp {
 @ReadOnlyComposable
 fun isCompactWidth(threshold: Int = 420): Boolean = screenWidthDp() < threshold
 
-private const val COVER_HEIGHT_RATIO = 0.44f
+private const val COVER_HEIGHT_RATIO = 0.34f

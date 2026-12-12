@@ -1,0 +1,26 @@
+package com.example.freemusic.data.remote
+
+import okhttp3.ResponseBody
+import retrofit2.Call
+import retrofit2.http.GET
+import retrofit2.http.Query
+import retrofit2.http.Streaming
+
+/** 访客搜索只读取歌曲资料，播放权限在点歌时重新核对。 */
+interface NeteaseApi {
+    @Streaming
+    @GET("api/playlist/detail?id=3778678&n=30")
+    suspend fun featured(): ResponseBody
+
+    @Streaming
+    @GET("api/search/get/web?type=1&limit=30&offset=0")
+    suspend fun search(@Query("s") query: String): ResponseBody
+
+    @Streaming
+    @GET("api/song/detail")
+    suspend fun details(@Query("ids") ids: String): ResponseBody
+
+    @Streaming
+    @GET("api/song/detail")
+    fun check(@Query("ids") ids: String): Call<ResponseBody>
+}

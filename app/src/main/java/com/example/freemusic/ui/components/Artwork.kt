@@ -10,84 +10,49 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.FolderOpen
-import androidx.compose.material.icons.filled.MusicNote
-import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
-import com.example.freemusic.R
 import com.example.freemusic.domain.model.Track
-import com.example.freemusic.ui.theme.LocalNeonPalette
 import kotlin.math.PI
 import kotlin.math.sin
+import kotlin.random.Random
 
 @Composable
 fun ArtworkCover(track: Track?, size: Dp, cornerRadius: Dp, modifier: Modifier = Modifier) {
-    val palette = LocalNeonPalette.current
-    val isLocal = track?.isLocal == true
-    val fallbackIcon = if (isLocal) Icons.Default.FolderOpen else Icons.Default.MusicNote
-    val fallbackTint = if (isLocal) palette.accentGold else palette.accentMint
+    AlbumImage(track, modifier.size(size).clip(RoundedCornerShape(cornerRadius)))
+}
 
-    Box(
-        modifier =
-        modifier
-            .size(size)
-            .clip(RoundedCornerShape(cornerRadius))
-            .background(
-                Brush.linearGradient(listOf(palette.accentMint, palette.accentPink, palette.accentSky)),
-            ),
-        contentAlignment = Alignment.Center,
-    ) {
-        Box(
-            modifier =
-            Modifier
-                .size(size * 0.7f)
-                .clip(CircleShape)
-                .background(Color(0x660D111A)),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                fallbackIcon,
-                contentDescription = null,
-                modifier = Modifier.size(size * 0.42f),
-                tint = fallbackTint,
-            )
-        }
-
+@Composable
+internal fun AlbumImage(track: Track?, modifier: Modifier) {
+    val seed = track?.id.hashCode() and Int.MAX_VALUE
+    Box(modifier.albumLandscape(seed)) {
         val artworkUrl = track?.artworkUrl
         if (!artworkUrl.isNullOrBlank()) {
+            val context = LocalContext.current
             AsyncImage(
-                model =
-                ImageRequest
-                    .Builder(LocalContext.current)
-                    .data(artworkUrl)
-                    // 淡入避免封面加载完成时从占位图生硬跳变。
-                    .crossfade(CROSSFADE_MILLIS)
-                    .build(),
-                contentDescription = track?.let { stringResource(R.string.track_artwork, it.title) },
+                model = remember(context, artworkUrl) {
+                    ImageRequest.Builder(context).data(artworkUrl).crossfade(CROSSFADE_MILLIS).build()
+                },
+                contentDescription = null,
                 modifier = Modifier.fillMaxSize(),
                 contentScale = ContentScale.Crop,
             )
@@ -95,36 +60,97 @@ fun ArtworkCover(track: Track?, size: Dp, cornerRadius: Dp, modifier: Modifier =
     }
 }
 
-@Composable
-fun TrackGlyph(track: Track, size: Dp, isAnimating: Boolean, modifier: Modifier = Modifier) {
-    val palette = LocalNeonPalette.current
-    Box(
-        modifier =
-        modifier
-            .size(size)
-            .clip(RoundedCornerShape(18.dp))
-            .background(Brush.linearGradient(listOf(palette.accentMint, palette.accentPink)))
-            .padding(3.dp)
-            .clearAndSetSemantics { },
-        contentAlignment = Alignment.Center,
-    ) {
-        Box(
-            modifier =
-            Modifier
-                .fillMaxSize()
-                .clip(RoundedCornerShape(15.dp))
-                .background(palette.surfaceElevated),
-            contentAlignment = Alignment.Center,
-        ) {
-            EqualizerGlyph(isAnimating = isAnimating, local = track.isLocal)
+private data class Landscape(val sky: Color, val horizon: Color, val sun: Color, val hills: Color)
+
+private val landscapes = listOf(
+    Landscape(Color(0xFF932C56), Color(0xFFFFA476), Color(0xFFFFF1C1), Color(0xFF341C40)),
+    Landscape(Color(0xFF142958), Color(0xFF77D8DA), Color(0xFFF7F6E7), Color(0xFF10244C)),
+    Landscape(Color(0xFF603880), Color(0xFFFFADB8), Color(0xFFFFEDD1), Color(0xFF43255D)),
+    Landscape(Color(0xFF2A696A), Color(0xFFD1E9B4), Color(0xFFFFF0C0), Color(0xFF173D45)),
+    Landscape(Color(0xFF34417F), Color(0xFFFFCE89), Color(0xFFFFF9CD), Color(0xFF242144)),
+    Landscape(Color(0xFF7C3643), Color(0xFFE8C39D), Color(0xFFFFE9CD), Color(0xFF432534)),
+)
+
+// 横幅保留左侧的文字空间。没有封面时用曲目 ID 决定景色，列表和唱片沿用同一配色。
+internal fun Modifier.albumLandscape(seed: Int) = drawWithCache {
+    val scene = landscapes[seed % landscapes.size]
+    val w = size.width
+    val h = size.height
+    val wide = w > h * 1.25f
+    val horizon = h * 0.71f
+    val sunX = if (wide) w * 0.765f else w * (0.3f + seed % 7 * 0.064f)
+    val sun = Offset(sunX, h * (0.39f + seed % 4 * 0.03f))
+    val sky = Brush.verticalGradient(listOf(scene.sky, scene.horizon), endY = horizon)
+    val glow = Brush.radialGradient(listOf(scene.sun.copy(alpha = 0.47f), Color.Transparent), sun, h * 0.56f)
+    val water = Brush.verticalGradient(listOf(scene.horizon, scene.hills), startY = horizon)
+    val random = Random(seed)
+    val stars = List(if (wide) 70 else 17) { Offset(random.nextFloat() * w, random.nextFloat() * h * 0.42f) }
+    val ridges = List(4) { layer ->
+        Path().apply {
+            moveTo(0f, horizon)
+            val steps = if (wide) 86 else 29
+            for (i in 0..steps) {
+                val x = w * i / steps
+                val distance = kotlin.math.abs(x - sunX) / h
+                val wave = sin(x / h * 9.4f + layer * 2f + seed % 13)
+                val detail = sin(i * 0.86f + layer)
+                val depth = 0.53f + layer * 0.066f - distance.coerceAtMost(0.8f) * 0.26f
+                val y = depth + wave * 0.049f + detail * 0.017f + random.nextFloat() * 0.02f
+                lineTo(x, (h * y).coerceAtMost(horizon))
+            }
+            lineTo(w, horizon)
+            close()
         }
+    }
+    val ripples = List(if (wide) 80 else 17) {
+        val t = random.nextFloat()
+        val offset = h * (random.nextFloat() - 0.5f) * (0.23f + t * 0.25f)
+        val start = Offset(sunX + offset, horizon + h * t * 0.29f)
+        start to Offset(start.x + h * (0.01f + random.nextFloat() * 0.084f), start.y)
+    }
+    val boat = Path().apply {
+        val x = sunX - h * 0.13f
+        val y = h * 0.83f
+        moveTo(x - h * 0.057f, y)
+        lineTo(x + h * 0.056f, y)
+        lineTo(x + h * 0.036f, y + h * 0.014f)
+        lineTo(x - h * 0.044f, y + h * 0.014f)
+        close()
+        moveTo(x, y - h * 0.008f)
+        lineTo(x, y - h * 0.134f)
+        lineTo(x - h * 0.047f, y - h * 0.008f)
+        close()
+        moveTo(x + h * 0.005f, y - h * 0.008f)
+        lineTo(x + h * 0.005f, y - h * 0.112f)
+        lineTo(x + h * 0.046f, y - h * 0.008f)
+        close()
+    }
+    onDrawBehind {
+        drawRect(sky)
+        drawRect(glow)
+        stars.forEachIndexed { i, star ->
+            drawCircle(Color.White.copy(alpha = 0.64f), h * (if (i % 4 == 0) 0.004f else 0.002f), star)
+        }
+        drawCircle(scene.sun, h * 0.176f, sun)
+        ridges.forEachIndexed { i, path -> drawPath(path, scene.hills.copy(alpha = 0.32f + i * 0.22f)) }
+        drawRect(water, Offset(0f, horizon), Size(w, h - horizon))
+        ripples.forEach { (a, b) -> drawLine(scene.sun.copy(alpha = 0.48f), a, b, h * 0.004f) }
+        if (wide || seed % 2 == 0) drawPath(boat, scene.hills)
     }
 }
 
 @Composable
-private fun EqualizerGlyph(isAnimating: Boolean, local: Boolean) {
-    val palette = LocalNeonPalette.current
-    val color = if (local) palette.accentGold else palette.accentMint
+fun TrackGlyph(track: Track, size: Dp, isAnimating: Boolean, modifier: Modifier = Modifier) {
+    Box(modifier.size(size).clip(RoundedCornerShape(9.dp)).clearAndSetSemantics { }, contentAlignment = Alignment.Center) {
+        AlbumImage(track, Modifier.fillMaxSize())
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.54f)))
+        EqualizerGlyph(isAnimating)
+    }
+}
+
+@Composable
+private fun EqualizerGlyph(isAnimating: Boolean) {
+    val color = Color.White
     val staticHeights = listOf(0.35f, 0.65f, 0.45f, 0.8f)
 
     // 只有正在播放时才启动无限动画，静态条目不占用重组与动画帧。
@@ -141,14 +167,14 @@ private fun EqualizerGlyph(isAnimating: Boolean, local: Boolean) {
                         repeatMode = RepeatMode.Restart,
                     ),
                     label = "equalizerPhase",
-                ).value
+                )
         } else {
-            0f
+            null
         }
 
-    Canvas(modifier = Modifier.size(36.dp)) {
-        val barWidth = 5.dp.toPx()
-        val gap = 5.dp.toPx()
+    Canvas(modifier = Modifier.size(23.dp)) {
+        val barWidth = 3.dp.toPx()
+        val gap = 3.dp.toPx()
         val maxHeight = size.height * 0.88f
         val minHeight = size.height * 0.28f
         val totalWidth = barWidth * 4 + gap * 3
@@ -156,8 +182,8 @@ private fun EqualizerGlyph(isAnimating: Boolean, local: Boolean) {
 
         repeat(4) { index ->
             val wave =
-                if (isAnimating) {
-                    (sin(phase + index * 1.15f) + 1f) / 2f
+                if (phase != null) {
+                    (sin(phase.value + index * 1.15f) + 1f) / 2f
                 } else {
                     staticHeights[index]
                 }
@@ -169,58 +195,6 @@ private fun EqualizerGlyph(isAnimating: Boolean, local: Boolean) {
                 cornerRadius = CornerRadius(5.dp.toPx(), 5.dp.toPx()),
             )
         }
-    }
-}
-
-@Composable
-fun Modifier.neonBreathingBorder(cornerRadius: Dp): Modifier {
-    val palette = LocalNeonPalette.current
-    val transition = rememberInfiniteTransition(label = "neonBorder")
-    val alpha by transition.animateFloat(
-        initialValue = 0.45f,
-        targetValue = 1f,
-        animationSpec =
-        infiniteRepeatable(
-            animation = tween(durationMillis = 1600, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "neonAlpha",
-    )
-    val strokeWidth by transition.animateFloat(
-        initialValue = 1.5f,
-        targetValue = 3.5f,
-        animationSpec =
-        infiniteRepeatable(
-            animation = tween(durationMillis = 1600, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "neonStroke",
-    )
-
-    return drawBehind {
-        val radius = cornerRadius.toPx()
-        val outerStroke = strokeWidth.dp.toPx()
-        drawRoundRect(
-            brush =
-            Brush.linearGradient(
-                listOf(
-                    palette.accentMint.copy(alpha = alpha),
-                    palette.accentPink.copy(alpha = alpha),
-                    palette.accentMint.copy(alpha = alpha * 0.7f),
-                ),
-            ),
-            topLeft = Offset(outerStroke / 2f, outerStroke / 2f),
-            size = Size(size.width - outerStroke, size.height - outerStroke),
-            cornerRadius = CornerRadius(radius, radius),
-            style = Stroke(width = outerStroke),
-        )
-        drawRoundRect(
-            brush = Brush.linearGradient(listOf(palette.accentPink, palette.accentMint)),
-            topLeft = Offset(8.dp.toPx(), 8.dp.toPx()),
-            size = Size(size.width - 16.dp.toPx(), size.height - 16.dp.toPx()),
-            cornerRadius = CornerRadius(radius * 0.82f, radius * 0.82f),
-            style = Stroke(width = 1.dp.toPx()),
-        )
     }
 }
 

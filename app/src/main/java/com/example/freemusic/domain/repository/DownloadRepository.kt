@@ -19,5 +19,7 @@ interface DownloadRepository {
     suspend fun delete(trackId: String)
 
     /** 返回可直接播放的本地文件路径；文件不存在时返回 null，调用方回退到在线地址。 */
+    suspend fun playableLocalPaths(ids: List<String>): Map<String, String>
+
     suspend fun playableLocalPath(trackId: String): String?
 }

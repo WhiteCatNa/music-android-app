@@ -1,17 +1,25 @@
 package com.example.freemusic.domain
 
 import com.example.freemusic.domain.model.AppError
+import com.example.freemusic.domain.model.BiliPage
 import com.example.freemusic.domain.model.Outcome
 import com.example.freemusic.domain.model.SearchSource
 import com.example.freemusic.domain.model.SearchState
 import com.example.freemusic.domain.model.Track
 import com.example.freemusic.domain.repository.LocalMusicSource
+import com.example.freemusic.domain.repository.LocalPage
+import com.example.freemusic.domain.repository.LocalPageKey
 import com.example.freemusic.domain.repository.MusicRepository
 import com.example.freemusic.domain.usecase.SearchTracksUseCase
 import com.example.freemusic.localTrack
 import com.example.freemusic.onlineTrack
+import com.example.freemusic.ui.search.biliPages
 import io.mockk.coEvery
+import io.mockk.coVerify
+import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -27,15 +35,86 @@ class SearchTracksUseCaseTest {
     ): SearchTracksUseCase {
         val musicRepository = mockk<MusicRepository>()
         val localSource = mockk<LocalMusicSource>()
-        coEvery { musicRepository.searchTracks(any()) } returns onlineResult
+        every { musicRepository.searchSources(any()) } returns flowOf(onlineResult)
         coEvery { localSource.searchTracks(any(), any()) } returns localResult
         return SearchTracksUseCase(musicRepository, localSource)
     }
 
     @Test
+    fun loadingMoreBiliMusicRetriesTheSamePageAndDropsDuplicatesAndStaleClicks() = runTest {
+        val songs = mockk<MusicRepository>()
+        coEvery { songs.searchBili("演唱", 1) } returns Outcome.Success(BiliPage(online.take(1), true))
+        coEvery { songs.searchBili("演唱", 2) } returnsMany listOf(
+            Outcome.Failure(AppError.Timeout),
+            Outcome.Success(BiliPage(online, false)),
+        )
+        val actions = flowOf("上次输入", "演唱", "演唱", "演唱")
+        val pages = SearchTracksUseCase(songs, mockk()).biliPages("演唱", actions).toList().filterNot { it.loading }
+        assertEquals(3, pages.size)
+        assertTrue(pages[1].failed && pages[1].hasMore)
+        assertEquals(online.take(1), pages[1].tracks)
+        assertEquals(online, pages.last().tracks)
+        assertEquals(false, pages.last().hasMore)
+        coVerify(exactly = 1) { songs.searchBili("演唱", 1) }
+        coVerify(exactly = 2) { songs.searchBili("演唱", 2) }
+    }
+
+    @Test
+    fun resultsFromEachPlatformAppendOnceAndSurviveTimeout() = runTest {
+        val songs = mockk<MusicRepository>()
+        every { songs.searchSources("夜") } returns flowOf(
+            Outcome.Success(online.take(1)),
+            Outcome.Success(online),
+            Outcome.Failure(AppError.Timeout),
+        )
+        val states = SearchTracksUseCase(songs, mockk()).results(" 夜 ", SearchSource.ALL, false).toList()
+        assertEquals(listOf(SearchState.Results(online.take(1)), SearchState.Results(online)), states)
+    }
+
+    @Test
+    fun localFilterDoesNotSendTheSearchToAnyPlatform() = runTest {
+        val songs = mockk<MusicRepository>()
+        val device = mockk<LocalMusicSource>()
+        coEvery { device.searchTracks("本地", any()) } returns local
+        assertEquals(SearchState.Results(local), SearchTracksUseCase(songs, device)("本地", SearchSource.LOCAL, true))
+        io.mockk.verify(exactly = 0) { songs.searchSources(any()) }
+    }
+
+    @Test
+    fun `本地分页可到达第六十一首且整页时不显示多余按钮`() = runTest {
+        val device = mockk<LocalMusicSource>()
+        val songs = List(61) { localTrack(it.toString()) }
+        every { device.observeMediaStoreChanges() } returns flowOf(Unit)
+        val key = LocalPageKey(100L, 59L)
+        coEvery { device.loadPage("", null, 60) } returns LocalPage(songs.take(60), key)
+        coEvery { device.loadPage("", key, 60) } returns LocalPage(songs.drop(60), null)
+        val useCase = SearchTracksUseCase(mockk(), device)
+        val states = useCase.localResults("", flowOf(60, 120, 180)).toList()
+        assertEquals(listOf(SearchState.Results(songs.take(60), hasMore = true), SearchState.Results(songs)), states)
+        coVerify(exactly = 1) { device.loadPage("", null, 60) }
+        coVerify(exactly = 1) { device.loadPage("", key, 60) }
+    }
+
+    @Test
+    fun `媒体库变化时已展开页会刷新`() = runTest {
+        val device = mockk<LocalMusicSource>()
+        val songs = List(120) { localTrack(it.toString()) }
+        every { device.observeMediaStoreChanges() } returns flowOf(Unit, Unit)
+        coEvery { device.loadPage("", null, 120) } returnsMany listOf(LocalPage(songs, null), LocalPage(songs.drop(1), null))
+        val states = SearchTracksUseCase(mockk(), device).localResults("", flowOf(120)).toList()
+        assertEquals(listOf(SearchState.Results(songs), SearchState.Results(songs.drop(1))), states)
+    }
+
+    @Test
+    fun `ALL 先展示本地歌曲再追加在线歌曲`() = runTest {
+        val states = useCase().results(" 夜 ", SearchSource.ALL, localEnabled = true).toList()
+        assertEquals(listOf(SearchState.Results(local), SearchState.Results(local + online)), states)
+    }
+
+    @Test
     fun `ALL 同时返回在线和本地结果`() = runTest {
         val state = useCase().invoke("夜", SearchSource.ALL, localEnabled = true)
-        assertEquals(SearchState.Results(online + local), state)
+        assertEquals(SearchState.Results(local + online), state)
     }
 
     @Test

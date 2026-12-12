@@ -25,7 +25,7 @@ interface LibraryRepository {
 
     suspend fun deletePlaylist(playlistId: Long)
 
-    suspend fun addToPlaylist(playlistId: Long, track: Track)
+    suspend fun addToPlaylist(playlistId: Long, track: Track): Boolean
 
     suspend fun removeFromPlaylist(playlistId: Long, trackId: String)
 
@@ -38,6 +38,8 @@ interface LibraryRepository {
     suspend fun cacheTracks(tracks: List<Track>)
 
     suspend fun getTrack(trackId: String): Track?
+
+    suspend fun getTracks(ids: List<String>): List<Track>
 
     companion object {
         const val RECENTLY_PLAYED_LIMIT = 20

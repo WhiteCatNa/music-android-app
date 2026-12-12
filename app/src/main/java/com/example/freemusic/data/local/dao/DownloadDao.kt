@@ -35,19 +35,30 @@ interface DownloadDao {
     @Query("DELETE FROM downloads WHERE trackId = :trackId")
     suspend fun delete(trackId: String)
 
-    /**
-     * 进程被杀会让 RUNNING/QUEUED 状态卡死。启动时把它们回滚成 FAILED，
-     * 用户可以重新触发，也不会看到永远停在 30% 的假进度。
-     */
+    @Query("SELECT * FROM downloads WHERE trackId IN (:ids) AND status = :status")
+    suspend fun completed(ids: List<String>, status: DownloadStatus = DownloadStatus.COMPLETED): List<DownloadEntity>
+
+    /** 仅由 Media3 的加载线程调用，避免控制器在创建长队列时逐一检查文件。 */
     @Query(
         """
-        UPDATE downloads SET status = :failed, progressPercent = 0
-        WHERE status IN (:queued, :running)
+        SELECT d.* FROM downloads d INNER JOIN tracks t ON t.id = d.trackId
+        WHERE d.trackId = :id AND t.streamUrl = :url AND d.status = 'COMPLETED'
         """,
     )
-    suspend fun resetInterrupted(
-        failed: DownloadStatus = DownloadStatus.FAILED,
-        queued: DownloadStatus = DownloadStatus.QUEUED,
-        running: DownloadStatus = DownloadStatus.RUNNING,
+    fun forPlayback(id: String, url: String): DownloadEntity?
+
+    @Query("SELECT * FROM downloads")
+    suspend fun all(): List<DownloadEntity>
+
+    @Query(
+        """
+        UPDATE downloads SET status = :status, progressPercent = :progress, localPath = :path,
+        bytesDownloaded = :bytes, totalBytes = :total, updatedAt = :now
+        WHERE trackId = :trackId AND status IN ('QUEUED', 'RUNNING')
+        """,
     )
+    suspend fun setProgress(trackId: String, status: DownloadStatus, progress: Int, path: String?, bytes: Long, total: Long, now: Long)
+
+    @Query("UPDATE downloads SET status = :status, progressPercent = 0, localPath = NULL WHERE trackId = :id AND updatedAt = :stamp")
+    fun reconcile(id: String, stamp: Long, status: DownloadStatus)
 }

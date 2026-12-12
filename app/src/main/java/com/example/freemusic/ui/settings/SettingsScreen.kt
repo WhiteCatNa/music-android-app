@@ -7,9 +7,11 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -17,21 +19,24 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.example.freemusic.R
+import com.example.freemusic.data.repository.MusicSite
+import com.example.freemusic.data.repository.SourceCheck
+import com.example.freemusic.domain.model.Track
 import com.example.freemusic.settings.AppSettings
 import com.example.freemusic.settings.ThemeMode
 import com.example.freemusic.ui.components.ResponsiveLazyColumn
 import com.example.freemusic.ui.components.SectionTitle
-import com.example.freemusic.ui.theme.LocalNeonPalette
+import com.example.freemusic.ui.theme.LocalAppPalette
 
 @Composable
 fun SettingsScreen(
@@ -40,14 +45,18 @@ fun SettingsScreen(
     onThemeModeChange: (ThemeMode) -> Unit,
     onDynamicColorChange: (Boolean) -> Unit,
     onDownloadOnWifiOnlyChange: (Boolean) -> Unit,
+    onImport: () -> Unit,
     modifier: Modifier = Modifier,
+    checks: Map<MusicSite, SourceCheck>? = null,
+    onInspect: () -> Unit = {},
+    onPlaySample: (Track) -> Unit = {},
 ) {
-    val palette = LocalNeonPalette.current
+    val palette = LocalAppPalette.current
 
     ResponsiveLazyColumn(
         gradient =
         Brush.verticalGradient(
-            listOf(Color(0xFF171C34), palette.backgroundGlow, MaterialTheme.colorScheme.background),
+            listOf(palette.backgroundGlow, MaterialTheme.colorScheme.background),
         ),
         modifier = modifier,
         listModifier = Modifier.testTag("settings-list"),
@@ -80,6 +89,8 @@ fun SettingsScreen(
             }
         }
 
+        item("source-diagnostic") { SourceCard(checks, onInspect, onPlaySample) }
+
         if (dynamicColorSupported) {
             item {
                 SettingsCard {
@@ -101,6 +112,14 @@ fun SettingsScreen(
                     checked = settings.downloadOnWifiOnly,
                     onCheckedChange = onDownloadOnWifiOnlyChange,
                 )
+            }
+        }
+
+        item {
+            SettingsCard {
+                Text(stringResource(R.string.import_title), style = MaterialTheme.typography.titleMedium)
+                Text(stringResource(R.string.import_hint), color = palette.textSecondary, style = MaterialTheme.typography.bodySmall)
+                TextButton(onClick = onImport) { Text(stringResource(R.string.import_choose)) }
             }
         }
 
@@ -127,7 +146,7 @@ private fun SettingsCard(content: @Composable ColumnScope.() -> Unit) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = LocalNeonPalette.current.surfaceElevated),
+        colors = CardDefaults.cardColors(containerColor = LocalAppPalette.current.surfaceElevated),
     ) {
         Column(
             modifier = Modifier.padding(18.dp),
@@ -145,6 +164,7 @@ private fun ThemeOption(label: String, selected: Boolean, onSelect: () -> Unit) 
             .fillMaxWidth()
             // 整行可点，而不是只有 RadioButton，避免小圆点的点击目标过小。
             .selectable(selected = selected, role = Role.RadioButton, onClick = onSelect)
+            .heightIn(min = 48.dp)
             .padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -157,7 +177,9 @@ private fun ThemeOption(label: String, selected: Boolean, onSelect: () -> Unit) 
 @Composable
 private fun SwitchRow(title: String, description: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth()
+            .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange)
+            .heightIn(min = 48.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -166,9 +188,66 @@ private fun SwitchRow(title: String, description: String, checked: Boolean, onCh
             Text(
                 description,
                 style = MaterialTheme.typography.bodySmall,
-                color = LocalNeonPalette.current.textSecondary,
+                color = LocalAppPalette.current.textSecondary,
             )
         }
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
+        Switch(checked = checked, onCheckedChange = null)
     }
+}
+
+@Composable
+private fun SourceCard(checks: Map<MusicSite, SourceCheck>?, inspect: () -> Unit, play: (Track) -> Unit) {
+    val running = checks != null && checks.size < MusicSite.entries.size
+    val button = when {
+        running -> R.string.sources_running
+        checks == null -> R.string.sources_start
+        else -> R.string.sources_again
+    }
+    SettingsCard {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.sources_title), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+            TextButton(onClick = inspect, enabled = !running, modifier = Modifier.testTag("inspect-sources")) {
+                Text(stringResource(button))
+            }
+        }
+        Text(
+            stringResource(if (checks == null) R.string.sources_description else R.string.sources_caption),
+            color = LocalAppPalette.current.textSecondary,
+            style = MaterialTheme.typography.bodySmall,
+        )
+        if (checks != null) {
+            MusicSite.entries.forEach { site -> SourceRow(site, checks[site], play) }
+        }
+    }
+}
+
+@Composable
+private fun SourceRow(site: MusicSite, check: SourceCheck?, play: (Track) -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(site.label, style = MaterialTheme.typography.titleSmall)
+            val status = if (check == null) stringResource(R.string.sources_running) else check.summary()
+            val sample = check?.sample?.title ?: site.keyword
+            Text(status, style = MaterialTheme.typography.bodyMedium)
+            Text(sample, style = MaterialTheme.typography.bodySmall, color = LocalAppPalette.current.textSecondary, maxLines = 1)
+        }
+        if (check?.responded == true && check.sample != null) {
+            TextButton(onClick = { play(check.sample) }) { Text(stringResource(R.string.player_play)) }
+        }
+    }
+}
+
+@Composable
+private fun SourceCheck.summary(): String {
+    val lookup = when {
+        !search -> R.string.sources_failed
+        !hasMatch -> R.string.sources_no_match
+        else -> R.string.sources_ok
+    }
+    val audio = when {
+        sample == null -> R.string.sources_audio_skip
+        responded -> R.string.sources_audio_yes
+        else -> R.string.sources_audio_no
+    }
+    return stringResource(lookup) + " · " + stringResource(audio)
 }

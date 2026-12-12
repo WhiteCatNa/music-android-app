@@ -22,6 +22,8 @@ data class DownloadState(
 
 /** [com.example.freemusic.domain.repository.DownloadRepository.enqueue] 的结果，用于给 UI 明确反馈。 */
 sealed interface DownloadRequestResult {
+    data object Failed : DownloadRequestResult
+
     data object Enqueued : DownloadRequestResult
 
     data object AlreadyDownloaded : DownloadRequestResult

@@ -1,9 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!--
-  一旦声明了 include，未列出的内容默认就不备份。
-  下载记录存的是设备本地绝对路径，恢复到新设备一律失效，所以刻意不在这里列出。
--->
+<!-- 资料库包含下载记录，不备份离线音频。启动时重新核对记录与文件。 -->
 <full-backup-content>
     <include domain="database" path="freemusic.db" />
     <include domain="sharedpref" path="settings.xml" />
+    <include domain="file" path="datastore/settings.preferences_pb" />
 </full-backup-content>

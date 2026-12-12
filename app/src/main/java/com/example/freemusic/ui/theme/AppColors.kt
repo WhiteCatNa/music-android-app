@@ -1,28 +1,49 @@
 package com.example.freemusic.ui.theme
 
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.graphics.Color
 
-object AppColors {
-    val Background = Color(0xFF0D111A)
-    val BackgroundGlow = Color(0xFF111827)
-    val Surface = Color(0xFF1A1D2E)
-    val SurfaceElevated = Color(0xFF22263A)
-    val SurfaceMuted = Color(0xFF2B3046)
-    val Chrome = Color(0xFF0D111A)
-    val AccentMint = Color(0xFF5EEAD4)
-    val AccentPink = Color(0xFFF472B6)
-    val AccentSky = Color(0xFF7BDBFF)
-    val AccentGold = Color(0xFFFFD36E)
+internal val LightColors = lightColorScheme(
+    primary = Color(0xFFD82736),
+    onPrimary = Color.White,
+    primaryContainer = Color(0xFFFFE9EB),
+    onPrimaryContainer = Color(0xFF981421),
+    secondary = Color(0xFFB92332),
+    onSecondary = Color.White,
+    background = Color(0xFFFCFCFD),
+    onBackground = Color(0xFF1D1E23),
+    surface = Color(0xFFFFFFFF),
+    onSurface = Color(0xFF1D1E23),
+    surfaceVariant = Color(0xFFF2F3F6),
+    onSurfaceVariant = Color(0xFF676A75),
+    surfaceContainer = Color(0xFFF3F4F6),
+    surfaceContainerLow = Color(0xFFF7F7F9),
+    surfaceContainerHigh = Color.White,
+    surfaceContainerHighest = Color(0xFFEEEFF3),
+    surfaceTint = Color.Transparent,
+    outline = Color(0xFF777985),
+    outlineVariant = Color(0xFFE4E5E9),
+)
 
-    /** 深色背景上的次级文字，对比度约 8:1，满足 WCAG AA。 */
-    val TextSecondary = Color(0xFFC3C9D8)
-    val Outline = Color(0xFF343A55)
-
-    val LightBackground = Color(0xFFF6F7FB)
-    val LightSurface = Color(0xFFFFFFFF)
-    val LightSurfaceElevated = Color(0xFFEEF1F8)
-    val LightOutline = Color(0xFFD3D8E6)
-    val LightTextSecondary = Color(0xFF4A5068)
-    val AccentMintDark = Color(0xFF12897B)
-    val AccentPinkDark = Color(0xFFB63B7C)
-}
+internal val DarkColors = darkColorScheme(
+    primary = Color(0xFFFF7079),
+    onPrimary = Color(0xFF34040C),
+    primaryContainer = Color(0xFF482328),
+    onPrimaryContainer = Color(0xFFFFDBDD),
+    secondary = Color(0xFFFF8991),
+    onSecondary = Color(0xFF34040C),
+    background = Color(0xFF131316),
+    onBackground = Color(0xFFF7F7F8),
+    surface = Color(0xFF1E1E22),
+    onSurface = Color(0xFFF7F7F8),
+    surfaceVariant = Color(0xFF28282E),
+    onSurfaceVariant = Color(0xFFB1B1BC),
+    surfaceContainer = Color(0xFF25252B),
+    surfaceContainerLow = Color(0xFF1B1B20),
+    surfaceContainerHigh = Color(0xFF24242A),
+    surfaceContainerHighest = Color(0xFF303037),
+    surfaceTint = Color.Transparent,
+    outline = Color(0xFF898994),
+    outlineVariant = Color(0xFF37373F),
+)

@@ -2,19 +2,17 @@ package com.example.freemusic.ui.home
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.example.freemusic.R
 import com.example.freemusic.domain.model.AppError
 import com.example.freemusic.domain.model.Outcome
 import com.example.freemusic.domain.model.Track
 import com.example.freemusic.domain.repository.LibraryRepository
 import com.example.freemusic.domain.repository.LocalMusicSource
 import com.example.freemusic.domain.repository.MusicRepository
-import com.example.freemusic.ui.UiMessage
-import com.example.freemusic.ui.toMessageRes
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -23,14 +21,11 @@ data class HomeUiState(
     val featuredTracks: List<Track> = emptyList(),
     val localTracks: List<Track> = emptyList(),
     val recentTracks: List<Track> = emptyList(),
-    val favoriteIds: Set<String> = emptySet(),
+    val localTrackCount: Int? = null,
     val localPermissionGranted: Boolean = false,
     val isLoadingFeatured: Boolean = true,
     val error: AppError? = null,
-    val message: UiMessage? = null,
-) {
-    val favoriteCount: Int get() = favoriteIds.size
-}
+)
 
 @HiltViewModel
 class HomeViewModel
@@ -41,67 +36,56 @@ constructor(
     private val libraryRepository: LibraryRepository,
 ) : ViewModel() {
     private val mutableState = MutableStateFlow(HomeUiState())
-    val uiState: StateFlow<HomeUiState> = mutableState.asStateFlow()
+    val uiState = mutableState.asStateFlow()
+    private var mediaUpdates: Job? = null
+    private var featuredRequest: Job? = null
 
     init {
         refreshFeatured()
-
         viewModelScope.launch {
-            libraryRepository.observeFavoriteIds().collect { ids ->
-                mutableState.update { it.copy(favoriteIds = ids) }
-            }
-        }
-        viewModelScope.launch {
-            libraryRepository.observeRecentlyPlayed(RECENT_LIMIT).collect { tracks ->
+            libraryRepository.observeRecentlyPlayed(6).collect { tracks ->
                 mutableState.update { it.copy(recentTracks = tracks) }
             }
         }
     }
 
     fun refreshFeatured() {
-        viewModelScope.launch {
+        if (featuredRequest?.isActive == true) return
+        featuredRequest = viewModelScope.launch {
             mutableState.update { it.copy(isLoadingFeatured = true) }
             when (val outcome = musicRepository.getFeaturedTracks()) {
-                is Outcome.Success -> {
-                    libraryRepository.cacheTracks(outcome.data)
-                    mutableState.update {
-                        it.copy(featuredTracks = outcome.data, error = null, isLoadingFeatured = false)
-                    }
+                is Outcome.Success -> mutableState.update {
+                    it.copy(featuredTracks = outcome.data.distinctBy { t -> t.id }, error = null, isLoadingFeatured = false)
                 }
-
-                is Outcome.Failure ->
-                    mutableState.update {
-                        it.copy(
-                            error = outcome.error,
-                            isLoadingFeatured = false,
-                            message =
-                            UiMessage.of(
-                                textRes = outcome.error.toMessageRes(),
-                                actionRes = R.string.error_retry,
-                                action = ::refreshFeatured,
-                            ),
-                        )
-                    }
+                is Outcome.Failure -> mutableState.update {
+                    it.copy(error = outcome.error, isLoadingFeatured = false)
+                }
             }
         }
     }
 
     fun onLocalPermissionChanged(granted: Boolean) {
-        if (mutableState.value.localPermissionGranted == granted && granted) return
-        mutableState.update { it.copy(localPermissionGranted = granted) }
-        viewModelScope.launch {
-            val tracks = if (granted) localMusicSource.getRecentTracks() else emptyList()
-            mutableState.update { it.copy(localTracks = tracks) }
+        if (granted && mediaUpdates?.isActive == true) return
+        mediaUpdates?.cancel()
+        if (!granted) {
+            clearLocal()
+            return
+        }
+        mutableState.update { it.copy(localPermissionGranted = true) }
+        mediaUpdates = viewModelScope.launch {
+            try {
+                localMusicSource.observeMediaStoreChanges().collectLatest {
+                    val tracks = localMusicSource.getRecentTracks()
+                    val count = localMusicSource.countTracks()
+                    mutableState.update { it.copy(localTrackCount = count, localTracks = tracks) }
+                }
+            } catch (_: SecurityException) {
+                clearLocal()
+            }
         }
     }
 
-    fun toggleFavorite(track: Track) {
-        viewModelScope.launch { libraryRepository.toggleFavorite(track) }
-    }
-
-    fun consumeMessage() = mutableState.update { it.copy(message = null) }
-
-    private companion object {
-        const val RECENT_LIMIT = 6
+    private fun clearLocal() {
+        mutableState.update { it.copy(localPermissionGranted = false, localTrackCount = null, localTracks = emptyList()) }
     }
 }

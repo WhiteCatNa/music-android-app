@@ -24,6 +24,9 @@ interface TrackDao {
     @Query("SELECT * FROM tracks WHERE id = :trackId")
     suspend fun findById(trackId: String): TrackEntity?
 
+    @Query("SELECT * FROM tracks WHERE id IN (:ids)")
+    suspend fun findAll(ids: List<String>): List<TrackEntity>
+
     @Query("DELETE FROM tracks WHERE id = :trackId")
     suspend fun delete(trackId: String)
 
@@ -104,7 +107,7 @@ interface PlaylistDao {
     suspend fun nextPosition(playlistId: Long): Int
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
-    suspend fun insertCrossRef(crossRef: PlaylistTrackCrossRef)
+    suspend fun insertCrossRef(crossRef: PlaylistTrackCrossRef): Long
 
     @Query("DELETE FROM playlist_tracks WHERE playlistId = :playlistId AND trackId = :trackId")
     suspend fun deleteCrossRef(playlistId: Long, trackId: String)
@@ -147,16 +150,18 @@ interface PlayHistoryDao {
     )
     fun observeRecent(limit: Int): Flow<List<TrackEntity>>
 
-    @Query(
-        """
-        INSERT INTO play_history (trackId, playedAt, playCount)
-        VALUES (:trackId, :playedAt, 1)
-        ON CONFLICT(trackId) DO UPDATE SET
-            playedAt = :playedAt,
-            playCount = playCount + 1
-        """,
-    )
-    suspend fun record(trackId: String, playedAt: Long)
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIfMissing(entry: PlayHistoryEntity): Long
+
+    @Query("UPDATE play_history SET playedAt = :playedAt, playCount = playCount + 1 WHERE trackId = :trackId")
+    suspend fun increment(trackId: String, playedAt: Long)
+
+    // Android 8–10 自带的 SQLite 不一定支持 ON CONFLICT DO UPDATE。
+    @Transaction
+    suspend fun record(trackId: String, playedAt: Long) {
+        val inserted = insertIfMissing(PlayHistoryEntity(trackId, playedAt, 1))
+        if (inserted == -1L) increment(trackId, playedAt)
+    }
 
     @Query("SELECT * FROM play_history WHERE trackId = :trackId")
     suspend fun find(trackId: String): PlayHistoryEntity?

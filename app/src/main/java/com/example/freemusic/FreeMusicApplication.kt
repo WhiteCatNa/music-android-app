@@ -9,6 +9,7 @@ import com.example.freemusic.data.repository.WorkManagerDownloadRepository
 import com.example.freemusic.di.ApplicationScope
 import com.example.freemusic.notification.NotificationChannels
 import dagger.hilt.android.HiltAndroidApp
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -39,10 +40,15 @@ class FreeMusicApplication :
         super.onCreate()
         NotificationChannels.register(this)
 
+        applicationScope.launch { legacyMigration.get().migrateIfNeeded() }
         applicationScope.launch {
-            // 上个进程被杀时留下的 RUNNING/QUEUED 记录会永远卡住，启动时统一回滚。
-            downloadRepository.get().resetInterruptedDownloads()
-            legacyMigration.get().migrateIfNeeded()
+            try {
+                downloadRepository.get().monitorDownloads()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                Log.e("Downloads", "下载状态同步中断", error)
+            }
         }
     }
 }

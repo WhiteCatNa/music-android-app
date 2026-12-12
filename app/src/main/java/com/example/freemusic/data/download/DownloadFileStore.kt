@@ -2,8 +2,11 @@ package com.example.freemusic.data.download
 
 import android.content.Context
 import android.os.Environment
+import android.os.storage.StorageManager
+import com.example.freemusic.data.local.entity.DownloadEntity
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
+import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -21,21 +24,21 @@ constructor(@ApplicationContext private val context: Context) {
 
     fun finalFile(trackId: String, extension: String): File = File(directory(), "${trackId.sanitized()}.$extension")
 
-    fun findExisting(trackId: String): File? {
-        val prefix = "${trackId.sanitized()}."
-        return directory()
-            .listFiles { file -> file.isFile && file.name.startsWith(prefix) && !file.name.endsWith(".part") }
-            ?.firstOrNull()
-    }
-
     fun hasEnoughSpace(requiredBytes: Long): Boolean {
         if (requiredBytes <= 0L) return true
-        return directory().usableSpace > requiredBytes + SPACE_HEADROOM_BYTES
+        val dir = directory()
+        val storage = context.getSystemService(StorageManager::class.java)
+        val available = try {
+            storage.getAllocatableBytes(storage.getUuidForPath(dir))
+        } catch (_: IOException) {
+            dir.usableSpace
+        }
+        return available - SPACE_HEADROOM_BYTES >= requiredBytes
     }
 
     fun deleteAll(trackId: String) {
-        val prefix = "${trackId.sanitized()}."
-        directory().listFiles { file -> file.name.startsWith(prefix) }?.forEach { it.delete() }
+        val base = trackId.sanitized()
+        directory().listFiles { file -> file.isFile && file.nameWithoutExtension == base }?.forEach { it.delete() }
     }
 
     /** trackId 可能含有来自曲库的任意字符，落盘前必须约束成安全文件名。 */
@@ -60,6 +63,12 @@ fun extensionForContentType(contentType: String?, fallbackUrl: String): String {
         }
     if (fromType != null) return fromType
 
-    val fromUrl = fallbackUrl.substringBefore('?').substringAfterLast('.', "")
-    return fromUrl.takeIf { it.isNotEmpty() && it.length <= 5 } ?: "mp3"
+    val fromUrl = fallbackUrl.substringBefore('?').substringBefore('#').substringAfterLast('/').substringAfterLast('.', "")
+    return fromUrl.lowercase().takeIf { it in AUDIO_EXTENSIONS } ?: "mp3"
 }
+
+private val AUDIO_EXTENSIONS = setOf("mp3", "m4a", "aac", "ogg", "flac", "wav", "opus", "mp4", "webm", "oga")
+
+internal fun DownloadEntity.validPath(): String? = localPath?.let(::File)?.takeIf {
+    it.isFile && it.canRead() && it.length() > 0 && (totalBytes <= 0 || it.length() == totalBytes)
+}?.absolutePath

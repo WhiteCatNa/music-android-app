@@ -75,7 +75,7 @@ constructor(
         playlistDao.delete(playlistId)
     }
 
-    override suspend fun addToPlaylist(playlistId: Long, track: Track) = withContext(dispatcher) {
+    override suspend fun addToPlaylist(playlistId: Long, track: Track): Boolean = withContext(dispatcher) {
         database.withTransaction {
             trackDao.upsert(track.toEntity())
             playlistDao.insertCrossRef(
@@ -84,7 +84,7 @@ constructor(
                     trackId = track.id,
                     position = playlistDao.nextPosition(playlistId),
                 ),
-            )
+            ) != -1L
         }
     }
 
@@ -109,6 +109,11 @@ constructor(
     override suspend fun cacheTracks(tracks: List<Track>) = withContext(dispatcher) {
         if (tracks.isEmpty()) return@withContext
         trackDao.upsert(tracks.map { it.toEntity() })
+    }
+
+    override suspend fun getTracks(ids: List<String>): List<Track> = withContext(dispatcher) {
+        val tracks = ids.distinct().chunked(900).flatMap { trackDao.findAll(it) }.toDomain().associateBy { it.id }
+        ids.mapNotNull { tracks[it] }
     }
 
     override suspend fun getTrack(trackId: String): Track? = withContext(dispatcher) {

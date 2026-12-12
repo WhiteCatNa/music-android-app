@@ -23,7 +23,7 @@ enum class ThemeMode {
 }
 
 data class AppSettings(
-    val themeMode: ThemeMode = ThemeMode.DARK,
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val dynamicColor: Boolean = false,
     val downloadOnWifiOnly: Boolean = true,
 )
@@ -44,7 +44,7 @@ constructor(@ApplicationContext private val context: Context) {
                     themeMode =
                     preferences[KEY_THEME_MODE]
                         ?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() }
-                        ?: ThemeMode.DARK,
+                        ?: ThemeMode.SYSTEM,
                     dynamicColor = preferences[KEY_DYNAMIC_COLOR] ?: false,
                     downloadOnWifiOnly = preferences[KEY_WIFI_ONLY] ?: true,
                 )

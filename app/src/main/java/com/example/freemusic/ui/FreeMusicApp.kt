@@ -1,20 +1,27 @@
 package com.example.freemusic.ui
 
+import android.Manifest
+import android.app.Activity
+import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -24,16 +31,27 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.structuralEqualityPolicy
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.scale
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
@@ -41,28 +59,45 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.freemusic.R
+import com.example.freemusic.domain.model.Alternate
+import com.example.freemusic.domain.model.SearchSource
+import com.example.freemusic.domain.model.Track
+import com.example.freemusic.ui.components.BiliCollectionSheet
 import com.example.freemusic.ui.home.HomeScreen
 import com.example.freemusic.ui.home.HomeViewModel
 import com.example.freemusic.ui.library.LibraryScreen
+import com.example.freemusic.ui.library.LibraryTab
 import com.example.freemusic.ui.library.LibraryViewModel
+import com.example.freemusic.ui.library.PlaylistDialog
 import com.example.freemusic.ui.navigation.Destination
 import com.example.freemusic.ui.permission.AudioPermission
+import com.example.freemusic.ui.player.LyricsViewModel
 import com.example.freemusic.ui.player.MiniPlayer
 import com.example.freemusic.ui.player.PlayerScreen
 import com.example.freemusic.ui.player.PlayerViewModel
+import com.example.freemusic.ui.player.playerBackground
 import com.example.freemusic.ui.search.SearchScreen
 import com.example.freemusic.ui.search.SearchViewModel
 import com.example.freemusic.ui.settings.SettingsScreen
 import com.example.freemusic.ui.settings.SettingsViewModel
-import com.example.freemusic.ui.theme.LocalNeonPalette
+import com.example.freemusic.ui.theme.LocalAppPalette
 
 @Composable
-fun FreeMusicApp(modifier: Modifier = Modifier, playerViewModel: PlayerViewModel = hiltViewModel()) {
+fun FreeMusicApp(
+    onImport: () -> Unit,
+    onAudioAccess: () -> Unit,
+    modifier: Modifier = Modifier,
+    playerViewModel: PlayerViewModel = hiltViewModel(),
+) {
     val context = LocalContext.current
     val navController = rememberNavController()
     val snackbarHostState = remember { SnackbarHostState() }
 
-    val playerState by playerViewModel.playerState.collectAsStateWithLifecycle()
+    val playback = playerViewModel.playerState.collectAsStateWithLifecycle()
+    // 进度变化只触发读时间或画进度的组件更新，避免整个播放队列和首页每半秒重组。
+    val playerState by remember(playback) {
+        derivedStateOf(structuralEqualityPolicy()) { playback.value.copy(positionMs = 0L, bufferedPositionMs = 0L) }
+    }
     val downloadStates by playerViewModel.downloadStates.collectAsStateWithLifecycle()
     val favoriteIds by playerViewModel.favoriteIds.collectAsStateWithLifecycle()
     val playerMessage by playerViewModel.message.collectAsStateWithLifecycle()
@@ -71,11 +106,25 @@ fun FreeMusicApp(modifier: Modifier = Modifier, playerViewModel: PlayerViewModel
     val searchViewModel: SearchViewModel = hiltViewModel()
     val libraryViewModel: LibraryViewModel = hiltViewModel()
 
+    val openLocal: () -> Unit = {
+        searchViewModel.clearQuery()
+        searchViewModel.onSourceChange(SearchSource.LOCAL)
+        navController.navigateToTab(Destination.SEARCH)
+    }
+
+    val libraryMessage by libraryViewModel.message.collectAsStateWithLifecycle()
+    val home by homeViewModel.uiState.collectAsStateWithLifecycle()
+    var libraryTab by rememberSaveable { mutableStateOf(LibraryTab.PLAYLISTS) }
+    var focusSearch by remember { mutableStateOf(false) }
+    var adding by remember { mutableStateOf<Track?>(null) }
+    var notificationAsked by rememberSaveable { mutableStateOf(false) }
+    val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     val permissionLauncher =
         rememberLauncherForActivityResult(
             contract = ActivityResultContracts.RequestMultiplePermissions(),
-        ) { result ->
-            val granted = result.values.all { it }
+        ) {
+            val granted = AudioPermission.isGranted(context)
+            if (granted) onAudioAccess()
             homeViewModel.onLocalPermissionChanged(granted)
             searchViewModel.onLocalPermissionChanged(granted)
             if (!granted) {
@@ -90,41 +139,80 @@ fun FreeMusicApp(modifier: Modifier = Modifier, playerViewModel: PlayerViewModel
         }
 
     // 用户可能在系统设置里改过权限，每次回到前台都重新读一次真实状态。
-    LaunchedEffect(Unit) {
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         val granted = AudioPermission.isGranted(context)
+        if (granted && !home.localPermissionGranted) onAudioAccess()
         homeViewModel.onLocalPermissionChanged(granted)
         searchViewModel.onLocalPermissionChanged(granted)
     }
 
-    SnackbarMessages(playerMessage, snackbarHostState, playerViewModel::consumeMessage)
+    val findVersion: (Alternate) -> Unit = { request ->
+        searchViewModel.onSourceChange(request.source)
+        searchViewModel.onQueryChange(request.query)
+        focusSearch = false
+        navController.navigateToTab(Destination.SEARCH)
+    }
+    SnackbarMessages(playerMessage, snackbarHostState, findVersion, playerViewModel::consumeMessage)
+
+    SnackbarMessages(libraryMessage, snackbarHostState) { libraryViewModel.message.value = null }
+    adding?.let { track ->
+        val playlists by libraryViewModel.playlists.collectAsStateWithLifecycle()
+        PlaylistDialog(
+            playlists = playlists,
+            dismiss = { adding = null },
+            create = { libraryViewModel.createPlaylist(it, track) },
+            appendToQueue = { playerViewModel.appendToQueue(track) },
+            choose = { libraryViewModel.addToPlaylist(it, track) },
+        )
+    }
+
+    var catalogQuery by rememberSaveable { mutableStateOf<String?>(null) }
+    catalogQuery?.let { initial ->
+        BiliCollectionSheet(
+            initialQuery = initial,
+            onSearch = { query ->
+                catalogQuery = null
+                searchViewModel.onSourceChange(SearchSource.BILIBILI)
+                searchViewModel.onQueryChange(query)
+                focusSearch = query.isBlank()
+                navController.navigateToTab(Destination.SEARCH)
+            },
+            currentId = playerState.currentTrack?.id,
+            playing = playerState.isPlaying,
+            favorites = favoriteIds,
+            onFavorite = playerViewModel::toggleFavorite,
+            onAdd = { adding = it },
+            onPlay = playerViewModel::play,
+            dismiss = { catalogQuery = null },
+        )
+    }
 
     val currentBackStack by navController.currentBackStackEntryAsState()
     val currentDestination = Destination.fromRoute(currentBackStack?.destination?.route)
 
+    val fullPlayer = currentDestination == Destination.PLAYER && playerState.currentTrack != null
+    val edge = Modifier.windowBackground(fullPlayer, playerState.currentTrack)
     Scaffold(
-        modifier = modifier,
+        modifier = edge.then(modifier),
         containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         bottomBar = {
-            Column {
-                MiniPlayer(
-                    playerState = playerState,
-                    onPlayPause = playerViewModel::togglePlayPause,
-                    onNext = playerViewModel::skipNext,
-                    onPrevious = playerViewModel::skipPrevious,
-                    onExpand = { navController.navigateToTab(Destination.PLAYER) },
-                )
-                NavigationBar(
-                    containerColor = MaterialTheme.colorScheme.background,
-                    tonalElevation = 0.dp,
-                ) {
-                    Destination.bottomBarItems.forEach { destination ->
-                        NavItem(
-                            label = stringResource(destination.labelRes),
-                            icon = destination.icon,
-                            selected = currentDestination == destination,
-                            onClick = { navController.navigateToTab(destination) },
+            if (!fullPlayer) {
+                Column {
+                    if (currentDestination != Destination.PLAYER) {
+                        MiniPlayer(
+                            playerState = playerState,
+                            progress = { playback.value.progressFraction },
+                            onPlayPause = playerViewModel::togglePlayPause,
+                            onNext = playerViewModel::skipNext,
+                            onPrevious = playerViewModel::skipPrevious,
+                            onExpand = { navController.showPlayer() },
+                            onQueueItemSelected = playerViewModel::playQueueItem,
+                            onRemove = playerViewModel::removeQueueItem,
                         )
+                    }
+                    AppNavigationBar(currentDestination) {
+                        if (it == Destination.PLAYER) navController.showPlayer() else navController.navigateToTab(it)
                     }
                 }
             }
@@ -139,64 +227,114 @@ fun FreeMusicApp(modifier: Modifier = Modifier, playerViewModel: PlayerViewModel
         ) {
             NavHost(navController = navController, startDestination = Destination.HOME.route) {
                 composable(Destination.HOME.route) {
-                    val state by homeViewModel.uiState.collectAsStateWithLifecycle()
-                    SnackbarMessages(state.message, snackbarHostState, homeViewModel::consumeMessage)
-
-                    LaunchedEffect(state.localTracks.size) {
-                        libraryViewModel.setLocalTrackCount(state.localTracks.size)
-                    }
-
+                    val offline by libraryViewModel.downloads.collectAsStateWithLifecycle()
                     HomeScreen(
-                        state = state,
-                        currentTrackId = playerState.currentTrack?.id,
-                        isPlaying = playerState.isPlaying,
-                        onRequestLocalPermission = { permissionLauncher.launch(AudioPermission.required()) },
-                        onPlayOnline = { playerViewModel.play(it, state.featuredTracks) },
-                        onPlayLocal = { playerViewModel.play(it, state.localTracks) },
-                        onPlayRecent = { playerViewModel.play(it, state.recentTracks) },
-                        onFavorite = homeViewModel::toggleFavorite,
-                        onAddToPlaylist = { track -> libraryViewModel.addToDefaultPlaylist(track) },
+                        state = home,
+                        player = playerState,
+                        positionMs = { playback.value.positionMs },
+                        onOpenLocal = {
+                            openLocal()
+                            if (!AudioPermission.isGranted(context)) permissionLauncher.launch(AudioPermission.required())
+                        },
+                        favorites = favoriteIds,
+                        offline = offline,
+                        onPlay = playerViewModel::play,
+                        onToggle = playerViewModel::togglePlayPause,
+                        onFavorite = playerViewModel::toggleFavorite,
+                        onAddToPlaylist = { adding = it },
+                        onOpenSearch = {
+                            searchViewModel.onSourceChange(SearchSource.ALL)
+                            focusSearch = true
+                            navController.navigateToTab(Destination.SEARCH)
+                        },
+                        onBiliCatalog = { catalogQuery = "" },
+                        onLibrary = { tab ->
+                            libraryTab = tab
+                            libraryViewModel.select(null)
+                            navController.navigateToTab(Destination.LIBRARY)
+                        },
                         onOpenSettings = { navController.navigate(Destination.SETTINGS.route) },
+                        onRetry = homeViewModel::refreshFeatured,
                     )
                 }
 
                 composable(Destination.SEARCH.route) {
                     val state by searchViewModel.uiState.collectAsStateWithLifecycle()
                     val searchState by searchViewModel.searchState.collectAsStateWithLifecycle()
+                    val bili by searchViewModel.biliState.collectAsStateWithLifecycle()
 
                     SearchScreen(
                         state = state,
                         searchState = searchState,
+                        bili = bili,
+                        onBiliPage = searchViewModel::loadMoreBili,
                         downloadStates = downloadStates,
+                        favorites = favoriteIds,
+                        recommendations = home.featuredTracks,
+                        requestFocus = focusSearch,
+                        onFocusHandled = { focusSearch = false },
+                        currentId = playerState.currentTrack?.id,
+                        playing = playerState.isPlaying,
+                        onFavorite = playerViewModel::toggleFavorite,
+                        onAdd = { adding = it },
                         onQueryChange = searchViewModel::onQueryChange,
                         onClearQuery = searchViewModel::clearQuery,
                         onSourceChange = searchViewModel::onSourceChange,
                         onRequestLocalPermission = { permissionLauncher.launch(AudioPermission.required()) },
                         onPlay = { track, queue ->
                             searchViewModel.onResultPlayed()
-                            playerViewModel.play(track, queue)
+                            if (track.id ==
+                                playerState.currentTrack?.id
+                            ) {
+                                playerViewModel.togglePlayPause()
+                            } else {
+                                playerViewModel.play(track, queue)
+                            }
                         },
+                        onBiliCatalog = { catalogQuery = state.query },
                         onHistorySelected = searchViewModel::onQueryChange,
                         onClearHistory = searchViewModel::clearHistory,
+                        onLoadMore = searchViewModel::loadMoreLocal,
+                        onRetry = searchViewModel::retry,
                     )
                 }
 
                 composable(Destination.LIBRARY.route) {
                     val state by libraryViewModel.uiState.collectAsStateWithLifecycle()
-                    SnackbarMessages(state.message, snackbarHostState, libraryViewModel::consumeMessage)
 
                     LibraryScreen(
                         state = state,
+                        tab = libraryTab,
+                        onTabChange = { libraryTab = it },
+                        currentId = playerState.currentTrack?.id,
+                        playing = playerState.isPlaying,
+                        onToggle = playerViewModel::togglePlayPause,
                         onPlay = { track, queue -> playerViewModel.play(track, queue) },
-                        onCreatePlaylist = libraryViewModel::createPlaylist,
+                        localCount = home.localTrackCount,
+                        onLocal = openLocal,
+                        onSelect = libraryViewModel::select,
+                        onCreatePlaylist = { libraryViewModel.createPlaylist(it) },
                         onDeletePlaylist = libraryViewModel::deletePlaylist,
-                        onDeleteDownload = libraryViewModel::deleteDownload,
+                        onDeleteDownload = playerViewModel::deleteDownload,
+                        onAdd = { adding = it },
+                        onMove = libraryViewModel::move,
+                        onRemove = libraryViewModel::remove,
                     )
                 }
 
                 composable(Destination.PLAYER.route) {
+                    val lyricsModel: LyricsViewModel = hiltViewModel()
+                    val lyrics by lyricsModel.lyrics.collectAsStateWithLifecycle()
                     PlayerScreen(
+                        onAlternate = findVersion,
+                        lyrics = lyrics,
+                        onLyrics = lyricsModel::show,
+                        onSeekLine = playerViewModel::seekToLine,
+                        onPickLyrics = rememberLyricsPicker(playerState.currentTrack, lyricsModel),
                         playerState = playerState,
+                        onCollapse = { navController.popBackStack() },
+                        onDiscover = { navController.navigateToTab(Destination.HOME) },
+                        positionMs = { playback.value.positionMs },
                         downloadState = playerState.currentTrack?.let { downloadStates[it.id] },
                         isFavorite = playerState.currentTrack?.let { favoriteIds.contains(it.id) } == true,
                         onPlayPause = playerViewModel::togglePlayPause,
@@ -206,10 +344,22 @@ fun FreeMusicApp(modifier: Modifier = Modifier, playerViewModel: PlayerViewModel
                         onToggleShuffle = playerViewModel::toggleShuffle,
                         onCycleRepeat = playerViewModel::cycleRepeatMode,
                         onToggleFavorite = playerViewModel::toggleFavorite,
-                        onDownload = playerViewModel::download,
+                        onDownload = { track ->
+                            if (Build.VERSION.SDK_INT >= 33 &&
+                                !notificationAsked &&
+                                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+                                PackageManager.PERMISSION_GRANTED
+                            ) {
+                                notificationAsked = true
+                                notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            }
+                            playerViewModel.download(track)
+                        },
+                        onAdd = { adding = it },
+                        onCancel = playerViewModel::cancelDownload,
+                        onRemove = playerViewModel::removeQueueItem,
                         onDeleteDownload = playerViewModel::deleteDownload,
                         onQueueItemSelected = playerViewModel::playQueueItem,
-                        onMessage = playerViewModel::postMessage,
                     )
                 }
 
@@ -217,8 +367,13 @@ fun FreeMusicApp(modifier: Modifier = Modifier, playerViewModel: PlayerViewModel
                     val settingsViewModel: SettingsViewModel = hiltViewModel()
                     val settings by settingsViewModel.settings.collectAsStateWithLifecycle()
 
+                    val checks by settingsViewModel.checks.collectAsStateWithLifecycle()
                     SettingsScreen(
                         settings = settings,
+                        checks = checks,
+                        onInspect = settingsViewModel::inspect,
+                        onPlaySample = { track -> playerViewModel.play(track, listOf(track)) },
+                        onImport = onImport,
                         dynamicColorSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S,
                         onThemeModeChange = { settingsViewModel.setThemeMode(it) },
                         onDynamicColorChange = { settingsViewModel.setDynamicColor(it) },
@@ -231,7 +386,25 @@ fun FreeMusicApp(modifier: Modifier = Modifier, playerViewModel: PlayerViewModel
 }
 
 @Composable
-private fun SnackbarMessages(message: UiMessage?, hostState: SnackbarHostState, onConsumed: () -> Unit) {
+private fun rememberLyricsPicker(track: Track?, model: LyricsViewModel): (Track) -> Unit {
+    var importing by rememberSaveable { mutableStateOf<String?>(null) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null && track != null && track.id == importing) model.importFile(track, uri)
+        importing = null
+    }
+    return { current ->
+        importing = current.id
+        picker.launch(arrayOf("text/*", "application/octet-stream", "application/x-subrip", "application/x-lrc"))
+    }
+}
+
+@Composable
+private fun SnackbarMessages(
+    message: UiMessage?,
+    hostState: SnackbarHostState,
+    findVersion: (Alternate) -> Unit = {},
+    onConsumed: () -> Unit,
+) {
     val context = LocalContext.current
     LaunchedEffect(message?.id) {
         val current = message ?: return@LaunchedEffect
@@ -249,9 +422,16 @@ private fun SnackbarMessages(message: UiMessage?, hostState: SnackbarHostState, 
                 actionLabel = current.actionRes?.let { context.getString(it) },
                 duration = SnackbarDuration.Short,
             )
-        if (result == SnackbarResult.ActionPerformed) current.action?.invoke()
+        if (result == SnackbarResult.ActionPerformed) {
+            current.action?.invoke()
+            current.alternate?.let(findVersion)
+        }
         onConsumed()
     }
+}
+
+private fun NavHostController.showPlayer() {
+    navigate(Destination.PLAYER.route) { launchSingleTop = true }
 }
 
 private fun NavHostController.navigateToTab(destination: Destination) {
@@ -263,43 +443,46 @@ private fun NavHostController.navigateToTab(destination: Destination) {
 }
 
 @Composable
-private fun RowScope.NavItem(label: String, icon: ImageVector, selected: Boolean, onClick: () -> Unit) {
-    val palette = LocalNeonPalette.current
-    val iconColor by animateColorAsState(
-        targetValue = if (selected) Color.Black else palette.textSecondary,
-        animationSpec = tween(durationMillis = 260),
-        label = "navIconColor",
-    )
-    val labelColor by animateColorAsState(
-        targetValue = if (selected) palette.accentMint else palette.textSecondary,
-        animationSpec = tween(durationMillis = 260),
-        label = "navLabelColor",
-    )
-    val selectedScale by animateFloatAsState(
-        targetValue = if (selected) 1.08f else 1f,
-        animationSpec = tween(durationMillis = 260),
-        label = "navScale",
-    )
+internal fun AppNavigationBar(currentDestination: Destination?, onSelect: (Destination) -> Unit) {
+    val palette = LocalAppPalette.current
+    Column(Modifier.background(MaterialTheme.colorScheme.surface)) {
+        HorizontalDivider(color = palette.outline, thickness = 0.5.dp)
+        Row(Modifier.fillMaxWidth().selectableGroup()) {
+            Destination.bottomBarItems.forEach { destination ->
+                val selected = currentDestination == destination
+                val color by animateColorAsState(
+                    if (selected) palette.accent else palette.textSecondary,
+                    animationSpec = tween(180),
+                    label = "tab",
+                )
+                Column(
+                    modifier = Modifier.weight(1f).heightIn(min = 60.dp)
+                        .selectable(selected = selected, role = Role.Tab, onClick = { onSelect(destination) })
+                        .padding(vertical = 7.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
+                ) {
+                    Icon(destination.icon, null, Modifier.size(24.dp), tint = color)
+                    Text(stringResource(destination.labelRes), color = color, style = MaterialTheme.typography.labelSmall)
+                }
+            }
+        }
+    }
+}
 
-    NavigationBarItem(
-        selected = selected,
-        onClick = onClick,
-        icon = {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = iconColor,
-                modifier = Modifier.scale(selectedScale),
-            )
-        },
-        label = { Text(label, color = labelColor) },
-        colors =
-        NavigationBarItemDefaults.colors(
-            selectedIconColor = Color.Black,
-            selectedTextColor = palette.accentMint,
-            unselectedIconColor = palette.textSecondary,
-            unselectedTextColor = palette.textSecondary,
-            indicatorColor = palette.accentMint,
-        ),
-    )
+@Composable
+private fun Modifier.windowBackground(fullPlayer: Boolean, track: Track?): Modifier {
+    val context = LocalContext.current
+    val background = MaterialTheme.colorScheme.background
+    val view = LocalView.current
+    SideEffect {
+        (context as? Activity)?.let { activity ->
+            val light = !fullPlayer && background.luminance() > 0.5f
+            WindowCompat.getInsetsController(activity.window, view).apply {
+                isAppearanceLightStatusBars = light
+                isAppearanceLightNavigationBars = light
+            }
+        }
+    }
+    return if (fullPlayer) background(playerBackground(track)) else background(background)
 }

@@ -3,17 +3,21 @@ package com.example.freemusic.ui.library
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.freemusic.R
-import com.example.freemusic.domain.model.DownloadState
 import com.example.freemusic.domain.model.Playlist
 import com.example.freemusic.domain.model.Track
 import com.example.freemusic.domain.repository.DownloadRepository
 import com.example.freemusic.domain.repository.LibraryRepository
 import com.example.freemusic.ui.UiMessage
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -21,91 +25,78 @@ data class LibraryUiState(
     val favorites: List<Track> = emptyList(),
     val playlists: List<Playlist> = emptyList(),
     val downloadedTracks: List<Track> = emptyList(),
-    val downloadStates: Map<String, DownloadState> = emptyMap(),
-    val localTrackCount: Int = 0,
-    val message: UiMessage? = null,
+    val selected: Playlist? = null,
+    val tracks: List<Track> = emptyList(),
 )
 
+@OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class LibraryViewModel
 @Inject
-constructor(
-    private val libraryRepository: LibraryRepository,
-    private val downloadRepository: DownloadRepository,
-) : ViewModel() {
-    private val mutableState = MutableStateFlow(LibraryUiState())
-    val uiState: StateFlow<LibraryUiState> = mutableState.asStateFlow()
+constructor(private val libraryRepository: LibraryRepository, downloadRepository: DownloadRepository) :
+    ViewModel() {
+    private val selection = MutableStateFlow<Long?>(null)
+    val message = MutableStateFlow<UiMessage?>(null)
+    val playlists = libraryRepository.observePlaylists().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val downloads = downloadRepository.observeDownloadedTracks().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    init {
-        viewModelScope.launch {
-            libraryRepository.observeFavorites().collect { tracks ->
-                mutableState.update { it.copy(favorites = tracks) }
-            }
-        }
-        viewModelScope.launch {
-            libraryRepository.observePlaylists().collect { playlists ->
-                mutableState.update { it.copy(playlists = playlists) }
-            }
-        }
-        viewModelScope.launch {
-            downloadRepository.observeDownloadedTracks().collect { tracks ->
-                mutableState.update { it.copy(downloadedTracks = tracks) }
-            }
-        }
-        viewModelScope.launch {
-            downloadRepository.observeAll().collect { states ->
-                mutableState.update { it.copy(downloadStates = states) }
-            }
-        }
+    val uiState = combine(
+        libraryRepository.observeFavorites(),
+        playlists,
+        downloads,
+        selection.flatMapLatest { id ->
+            if (id == null) flowOf(null) else libraryRepository.observePlaylistTracks(id).map { id to it }
+        },
+    ) { favorites, lists, saved, detail ->
+        val selected = lists.find { it.id == detail?.first }
+        LibraryUiState(favorites, lists, saved, selected, detail?.second.orEmpty())
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), LibraryUiState())
+
+    fun select(id: Long?) {
+        selection.value = id
     }
 
-    fun setLocalTrackCount(count: Int) = mutableState.update { it.copy(localTrackCount = count) }
-
-    fun createPlaylist(name: String) {
+    fun createPlaylist(name: String, track: Track? = null) = change {
         val trimmed = name.trim()
-        if (trimmed.isEmpty()) return
-        viewModelScope.launch { libraryRepository.createPlaylist(trimmed) }
+        if (trimmed.isEmpty()) return@change
+        val id = libraryRepository.createPlaylist(trimmed)
+        check(id > 0)
+        if (track == null) select(id) else add(id, trimmed, track)
     }
 
-    /** 列表里的「加入歌单」走默认歌单，没有则按需创建，避免为一次快捷操作弹出选择框。 */
-    fun addToDefaultPlaylist(track: Track) {
+    fun addToPlaylist(playlist: Playlist, track: Track) = change { add(playlist.id, playlist.name, track) }
+
+    private suspend fun add(id: Long, name: String, track: Track) {
+        val added = libraryRepository.addToPlaylist(id, track)
+        message.value = UiMessage.of(if (added) R.string.track_added_to_playlist else R.string.track_already_added, listOf(name))
+    }
+
+    fun deletePlaylist(playlist: Playlist) = change {
+        libraryRepository.deletePlaylist(playlist.id)
+        select(null)
+        message.value = UiMessage.of(R.string.library_playlist_deleted, listOf(playlist.name))
+    }
+
+    fun move(from: Int, to: Int) {
+        val id = selection.value ?: return
+        change { libraryRepository.movePlaylistTrack(id, from, to) }
+    }
+
+    fun remove(track: Track) {
+        val id = selection.value ?: return
+        change { libraryRepository.removeFromPlaylist(id, track.id) }
+    }
+
+    private fun change(action: suspend () -> Unit) {
         viewModelScope.launch {
-            val existing = mutableState.value.playlists.firstOrNull()
-            val playlistId = existing?.id ?: libraryRepository.createPlaylist(DEFAULT_PLAYLIST_NAME)
-            if (playlistId <= 0L) return@launch
-            libraryRepository.addToPlaylist(playlistId, track)
-            val name = existing?.name ?: DEFAULT_PLAYLIST_NAME
-            mutableState.update {
-                it.copy(message = UiMessage.of(R.string.track_added_to_playlist, listOf(name)))
+            try {
+                action()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                android.util.Log.w("Library", "歌单更新失败", error)
+                message.value = UiMessage.of(R.string.error_generic)
             }
         }
-    }
-
-    fun deletePlaylist(playlist: Playlist) {
-        viewModelScope.launch {
-            libraryRepository.deletePlaylist(playlist.id)
-            mutableState.update {
-                it.copy(
-                    message = UiMessage.of(R.string.library_playlist_deleted, listOf(playlist.name)),
-                )
-            }
-        }
-    }
-
-    fun toggleFavorite(track: Track) {
-        viewModelScope.launch { libraryRepository.toggleFavorite(track) }
-    }
-
-    fun deleteDownload(track: Track) {
-        viewModelScope.launch {
-            downloadRepository.delete(track.id)
-            mutableState.update { it.copy(message = UiMessage.of(R.string.download_deleted)) }
-        }
-    }
-
-    fun consumeMessage() = mutableState.update { it.copy(message = null) }
-
-    private companion object {
-        const val DEFAULT_PLAYLIST_NAME = "我的歌单"
     }
 }

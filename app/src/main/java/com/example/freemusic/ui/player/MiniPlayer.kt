@@ -1,33 +1,41 @@
 package com.example.freemusic.ui.player
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.freemusic.R
 import com.example.freemusic.domain.model.PlayerState
-import com.example.freemusic.ui.components.ArtworkCover
-import com.example.freemusic.ui.components.TransportControls
-import com.example.freemusic.ui.theme.LocalNeonPalette
+import com.example.freemusic.ui.components.MusicIcons
+import com.example.freemusic.ui.theme.LocalAppPalette
 import com.example.freemusic.ui.util.isCompactWidth
 
 @Composable
@@ -37,68 +45,66 @@ fun MiniPlayer(
     onNext: () -> Unit,
     onPrevious: () -> Unit,
     onExpand: () -> Unit,
+    onQueueItemSelected: (Int) -> Unit,
+    onRemove: (Int) -> Unit,
     modifier: Modifier = Modifier,
+    progress: () -> Float = { playerState.progressFraction },
 ) {
     val track = playerState.currentTrack ?: return
-    val palette = LocalNeonPalette.current
+    val palette = LocalAppPalette.current
     val compact = isCompactWidth(threshold = 380)
 
-    Card(
-        colors = CardDefaults.cardColors(containerColor = Color(0xFF18223E)),
-        shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp),
-        modifier =
-        modifier
-            .fillMaxWidth()
-            .padding(horizontal = 10.dp),
+    var queueOpen by rememberSaveable { mutableStateOf(false) }
+    if (queueOpen) {
+        PlaybackQueueSheet(playerState, onQueueItemSelected, onRemove, onPlayPause) { queueOpen = false }
+    }
+    Row(
+        modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface)
+            .testTag("mini-player").clickable(onClickLabel = stringResource(R.string.nav_player), onClick = onExpand)
+            .padding(start = 16.dp, end = 8.dp, top = 5.dp, bottom = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column {
-            Row(
-                modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .clickable(onClickLabel = stringResource(R.string.nav_player), onClick = onExpand)
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                ArtworkCover(track = track, size = 48.dp, cornerRadius = 14.dp)
-                Spacer(Modifier.width(10.dp))
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(
-                        if (track.isLocal) {
-                            "${track.artist} · ${stringResource(R.string.player_source_local)}"
-                        } else {
-                            track.artist
-                        },
-                        color = palette.textSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.bodySmall,
-                    )
+        Box(Modifier.size(44.dp).background(Color(0xFF18181B), CircleShape), contentAlignment = Alignment.Center) {
+            RecordCover(track, playerState.isPlaying, 33.dp)
+        }
+        Spacer(Modifier.width(11.dp))
+        Column(Modifier.weight(1f)) {
+            Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
+            Text(
+                if (playerState.isBuffering) stringResource(R.string.player_buffering) else track.artist,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                color = palette.textSecondary,
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+        if (!compact) {
+            IconButton(onClick = onPrevious, enabled = playerState.hasPrevious) {
+                Icon(MusicIcons.SkipPrevious, stringResource(R.string.player_previous))
+            }
+        }
+        IconButton(onClick = onPlayPause) {
+            Box(Modifier.size(33.dp), contentAlignment = Alignment.Center) {
+                Canvas(Modifier.matchParentSize()) {
+                    val stroke = Stroke(1.7.dp.toPx(), cap = StrokeCap.Round)
+                    drawCircle(palette.outline, style = stroke)
+                    drawArc(palette.accent, -90f, 360f * progress().coerceIn(0f, 1f), useCenter = false, style = stroke)
                 }
-                TransportControls(
-                    playing = playerState.isPlaying,
-                    hasPrevious = playerState.hasPrevious,
-                    hasNext = playerState.hasNext,
-                    onPrevious = onPrevious,
-                    onPlayPause = onPlayPause,
-                    onNext = onNext,
-                    compact = compact,
-                    buttonSize = 46.dp,
+                val playing = playerState.isPlaying
+                Icon(
+                    if (playing) MusicIcons.Pause else Icons.Default.PlayArrow,
+                    stringResource(if (playing) R.string.player_pause else R.string.player_play),
+                    Modifier.size(21.dp),
                 )
             }
-            LinearProgressIndicator(
-                progress = { playerState.progressFraction },
-                modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .height(2.dp)
-                    .background(palette.outline),
-                color = palette.accentMint,
-                trackColor = Color.Transparent,
-                gapSize = 0.dp,
-                drawStopIndicator = {},
-            )
+        }
+        if (!compact) {
+            IconButton(onClick = onNext, enabled = playerState.hasNext) {
+                Icon(MusicIcons.SkipNext, stringResource(R.string.player_next))
+            }
+        }
+        IconButton(onClick = { queueOpen = true }) {
+            Icon(MusicIcons.QueueMusic, stringResource(R.string.queue_expand))
         }
     }
 }

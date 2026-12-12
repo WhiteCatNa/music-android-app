@@ -15,7 +15,6 @@ import androidx.work.workDataOf
 import com.example.freemusic.MainActivity
 import com.example.freemusic.R
 import com.example.freemusic.data.local.dao.DownloadDao
-import com.example.freemusic.data.local.entity.DownloadEntity
 import com.example.freemusic.di.IoDispatcher
 import com.example.freemusic.domain.model.DownloadStatus
 import com.example.freemusic.notification.NotificationChannels
@@ -27,6 +26,8 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
+import okhttp3.ResponseBody
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -56,12 +57,17 @@ constructor(
 
         try {
             download(trackId, url, title)
-        } catch (error: Exception) {
-            // 协程被取消时不算失败，直接把取消异常抛回去，否则会被当成网络错误反复重试。
+        } catch (error: IOException) {
             currentCoroutineContext().ensureActive()
             Log.w(TAG, "下载失败 trackId=$trackId", error)
+            val retry = runAttemptCount + 1 < MAX_ATTEMPTS
+            updateStatus(trackId, if (retry) DownloadStatus.QUEUED else DownloadStatus.FAILED, 0)
+            if (retry) Result.retry() else Result.failure()
+        } catch (error: Exception) {
+            currentCoroutineContext().ensureActive()
+            Log.w(TAG, "下载任务终止 trackId=$trackId", error)
             updateStatus(trackId, DownloadStatus.FAILED, 0)
-            if (runAttemptCount < MAX_ATTEMPTS) Result.retry() else Result.failure()
+            Result.failure()
         }
     }
 
@@ -79,19 +85,24 @@ constructor(
             .build()
 
         client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
-
+            val body = checkedBody(response, partial)
             val resumed = response.code == HTTP_PARTIAL_CONTENT
-            val body = response.body ?: throw IOException("响应没有 body")
-            val contentLength = body.contentLength().takeIf { it > 0 } ?: -1L
-            val totalBytes = if (resumed && contentLength > 0) contentLength + alreadyDownloaded else contentLength
+            val totalBytes = if (resumed) {
+                resumedLength(response.header("Content-Range"), alreadyDownloaded, body.contentLength()) ?: run {
+                    partial.delete()
+                    throw IOException("下载区间不匹配")
+                }
+            } else {
+                body.contentLength()
+            }
 
-            if (!fileStore.hasEnoughSpace(totalBytes)) {
+            if (!resumed && alreadyDownloaded > 0L) partial.delete()
+            val remaining = if (resumed) totalBytes - alreadyDownloaded else totalBytes
+            if (!fileStore.hasEnoughSpace(remaining)) {
                 updateStatus(trackId, DownloadStatus.FAILED, 0)
                 return Result.failure(workDataOf(KEY_ERROR to ERROR_NO_SPACE))
             }
 
-            if (!resumed && alreadyDownloaded > 0L) partial.delete()
             partial.parentFile?.mkdirs()
 
             writeBody(
@@ -104,9 +115,22 @@ constructor(
                 title = title,
             )
 
+            currentCoroutineContext().ensureActive()
+            if (partial.length() == 0L || (totalBytes >= 0L && partial.length() != totalBytes)) {
+                throw IOException("下载文件长度与响应不符")
+            }
             finalizeDownload(trackId, partial, response.header("Content-Type"), url)
         }
         return Result.success()
+    }
+
+    private fun checkedBody(response: Response, partial: File): ResponseBody {
+        if (response.code == 416) partial.delete()
+        if (response.code != 200 && response.code != HTTP_PARTIAL_CONTENT) throw IOException("HTTP ${response.code}")
+        val body = response.body
+        val type = body?.contentType()
+        if (body == null || type?.type == "text" || type?.subtype == "json") throw IOException("响应不是音频")
+        return body
     }
 
     private suspend fun writeBody(
@@ -180,18 +204,7 @@ constructor(
         totalBytes: Long = 0L,
         localPath: String? = null,
     ) {
-        val existing = downloadDao.find(trackId)
-        downloadDao.upsert(
-            DownloadEntity(
-                trackId = trackId,
-                status = status,
-                progressPercent = percent,
-                localPath = localPath ?: existing?.localPath.takeIf { status != DownloadStatus.FAILED },
-                bytesDownloaded = bytesDownloaded,
-                totalBytes = totalBytes,
-                updatedAt = System.currentTimeMillis(),
-            ),
-        )
+        downloadDao.setProgress(trackId, status, percent, localPath, bytesDownloaded, totalBytes, System.currentTimeMillis())
     }
 
     private fun createForegroundInfo(title: String, percent: Int): ForegroundInfo {
@@ -220,10 +233,11 @@ constructor(
                 .addAction(0, context.getString(R.string.download_cancel), cancelIntent)
                 .build()
 
+        val notificationId = id.hashCode() or 1
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            ForegroundInfo(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            ForegroundInfo(notificationId, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         } else {
-            ForegroundInfo(NOTIFICATION_ID, notification)
+            ForegroundInfo(notificationId, notification)
         }
     }
 
@@ -242,8 +256,17 @@ constructor(
         private const val PROGRESS_STEP = 2
         private const val MAX_ATTEMPTS = 3
         private const val HTTP_PARTIAL_CONTENT = 206
-        private const val NOTIFICATION_ID = 4411
 
         fun workName(trackId: String): String = "$WORK_NAME_PREFIX$trackId"
+    }
+}
+
+internal fun resumedLength(header: String?, offset: Long, length: Long): Long? {
+    val match = Regex("bytes ([0-9]+)-([0-9]+)/([0-9]+)").matchEntire(header.orEmpty()) ?: return null
+    val start = match.groupValues[1].toLongOrNull()
+    val end = match.groupValues[2].toLongOrNull() ?: return null
+    val total = match.groupValues[3].toLongOrNull() ?: return null
+    return total.takeIf {
+        start == offset && offset < total && end == total - 1 && (length < 0 || length == total - offset)
     }
 }

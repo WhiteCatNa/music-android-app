@@ -1,19 +1,15 @@
 package com.example.freemusic.data.repository
 
-import android.util.Log
 import com.example.freemusic.data.remote.AudiusApi
 import com.example.freemusic.data.remote.dto.AudiusTrackDto
+import com.example.freemusic.di.FallbackCatalog
 import com.example.freemusic.di.IoDispatcher
-import com.example.freemusic.domain.model.AppError
 import com.example.freemusic.domain.model.Outcome
 import com.example.freemusic.domain.model.Track
 import com.example.freemusic.domain.model.TrackSource
+import com.example.freemusic.domain.model.getOrNull
 import com.example.freemusic.domain.repository.MusicRepository
 import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.withContext
-import retrofit2.HttpException
-import java.io.IOException
-import java.net.SocketTimeoutException
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -26,44 +22,22 @@ class AudiusMusicRepository
 @Inject
 constructor(
     private val api: AudiusApi,
-    private val fallback: MusicRepository,
+    @FallbackCatalog private val fallback: MusicRepository,
     @IoDispatcher private val dispatcher: CoroutineDispatcher,
 ) : MusicRepository {
-    override suspend fun getFeaturedTracks(): Outcome<List<Track>> = request { api.trending().data.orEmpty().toPlayableTracks() }
+    override suspend fun getFeaturedTracks(): Outcome<List<Track>> = catalogRequest(dispatcher) {
+        api.trending().data.orEmpty().toPlayableTracks()
+    }
 
     override suspend fun searchTracks(query: String): Outcome<List<Track>> {
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return getFeaturedTracks()
-        return request { api.search(trimmed).data.orEmpty().toPlayableTracks() }
+        return catalogRequest(dispatcher) { api.search(trimmed).data.orEmpty().toPlayableTracks() }
     }
 
     override suspend fun getTrack(id: String): Track? {
         fallback.getTrack(id)?.let { return it }
-        return withContext(dispatcher) {
-            runCatching { api.byId(id).data?.toPlayableTrack() }.getOrNull()
-        }
-    }
-
-    private suspend fun <T> request(block: suspend () -> T): Outcome<T> = withContext(dispatcher) {
-        try {
-            Outcome.Success(block())
-        } catch (error: SocketTimeoutException) {
-            Log.w(TAG, "曲库请求超时", error)
-            Outcome.Failure(AppError.Timeout)
-        } catch (error: IOException) {
-            Log.w(TAG, "曲库请求网络失败", error)
-            Outcome.Failure(AppError.Network)
-        } catch (error: HttpException) {
-            Log.w(TAG, "曲库返回 HTTP ${error.code()}", error)
-            Outcome.Failure(AppError.Server(error.code()))
-        } catch (error: Exception) {
-            Log.e(TAG, "曲库请求失败", error)
-            Outcome.Failure(AppError.Unknown(error))
-        }
-    }
-
-    private companion object {
-        const val TAG = "AudiusRepository"
+        return catalogRequest(dispatcher) { api.byId(id).data?.toPlayableTrack() }.getOrNull()
     }
 }
 

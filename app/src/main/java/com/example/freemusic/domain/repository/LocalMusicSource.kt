@@ -12,6 +12,12 @@ interface LocalMusicSource {
 
     suspend fun searchTracks(query: String, limit: Int = DEFAULT_SEARCH_LIMIT): List<Track>
 
+    suspend fun loadPage(query: String, after: LocalPageKey?, limit: Int): LocalPage
+
+    suspend fun getById(id: String): Track?
+
+    suspend fun countTracks(): Int
+
     fun observeMediaStoreChanges(): Flow<Unit>
 
     companion object {
@@ -19,3 +25,8 @@ interface LocalMusicSource {
         const val DEFAULT_SEARCH_LIMIT = 60
     }
 }
+
+/** 多首音频可能在同一秒被加入，使用 MediaStore ID 作为第二排序条件。 */
+data class LocalPageKey(val addedAt: Long, val mediaId: Long)
+
+data class LocalPage(val tracks: List<Track>, val next: LocalPageKey?)

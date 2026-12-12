@@ -172,6 +172,7 @@ class RoomLibraryRepositoryTest {
         repository.recordPlayback(track)
 
         assertEquals(1, repository.observeRecentlyPlayed(10).first().size)
+        assertEquals(2, database.playHistoryDao().find(track.id)?.playCount)
     }
 
     @Test

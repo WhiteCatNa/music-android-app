@@ -9,7 +9,10 @@ import com.example.freemusic.domain.model.TrackSource
 import com.example.freemusic.domain.repository.MusicRepository
 import com.example.freemusic.onlineTrack
 import com.squareup.moshi.Moshi
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import okhttp3.mockwebserver.MockResponse
@@ -58,8 +61,41 @@ class AudiusMusicRepositoryTest {
     private fun repository() = AudiusMusicRepository(
         api = api,
         fallback = fallback,
-        dispatcher = UnconfinedTestDispatcher(),
+        dispatcher = Dispatchers.IO,
     )
+
+    @Test
+    fun slowCatalogTimesOutAndCancelsOutstandingRequest() = runTest {
+        var cancelled = false
+        val stalled = object : AudiusApi by api {
+            override suspend fun trending(limit: Int, time: String): Nothing = try {
+                awaitCancellation()
+            } finally {
+                cancelled = true
+            }
+        }
+        val repo = AudiusMusicRepository(stalled, fallback, UnconfinedTestDispatcher(testScheduler))
+        assertEquals(Outcome.Failure(AppError.Timeout), repo.getFeaturedTracks())
+        assertEquals(8_000L, testScheduler.currentTime)
+        assertTrue(cancelled)
+    }
+
+    @Test
+    fun cancellingSearchDoesNotEmitAnErrorOrWaitForTimeout() = runTest {
+        val stalled = object : AudiusApi by api {
+            override suspend fun search(query: String, limit: Int): Nothing = awaitCancellation()
+        }
+        val repo = AudiusMusicRepository(stalled, fallback, UnconfinedTestDispatcher(testScheduler))
+        val search = launch {
+            repo.searchTracks("test")
+            error("搜索已取消，不应发布结果")
+        }
+        testScheduler.runCurrent()
+        search.cancel()
+        search.join()
+        assertEquals(0L, testScheduler.currentTime)
+        assertTrue(search.isCancelled)
+    }
 
     @Test
     fun `成功响应填入曲目字段`() = runTest {

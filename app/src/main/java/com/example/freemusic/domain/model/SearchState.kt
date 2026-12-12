@@ -3,7 +3,13 @@ package com.example.freemusic.domain.model
 enum class SearchSource {
     ALL,
     ONLINE,
+    NETEASE,
+    BILIBILI,
     LOCAL,
+    ;
+
+    val includesBili: Boolean get() = this != LOCAL && this != NETEASE
+    val aggregate: Boolean get() = this == ALL || this == ONLINE
 }
 
 sealed interface SearchState {
@@ -11,7 +17,7 @@ sealed interface SearchState {
 
     data object Loading : SearchState
 
-    data class Results(val tracks: List<Track>) : SearchState
+    data class Results(val tracks: List<Track>, val hasMore: Boolean = false) : SearchState
 
     data class Empty(val query: String) : SearchState
 

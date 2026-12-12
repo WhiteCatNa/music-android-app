@@ -1,9 +1,7 @@
 package com.example.freemusic.ui.components
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,13 +10,20 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
@@ -34,15 +39,16 @@ import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.freemusic.ui.theme.LocalNeonPalette
+import com.example.freemusic.ui.theme.LocalAppPalette
 import com.example.freemusic.ui.util.screenContentMaxWidth
 import com.example.freemusic.ui.util.screenHorizontalPadding
 
@@ -54,6 +60,7 @@ fun ResponsiveLazyColumn(
     contentPadding: PaddingValues = PaddingValues(vertical = 24.dp),
     verticalArrangement: Arrangement.Vertical = Arrangement.spacedBy(16.dp),
     horizontalAlignment: Alignment.Horizontal = Alignment.Start,
+    listState: LazyListState = rememberLazyListState(),
     content: LazyListScope.() -> Unit,
 ) {
     Box(
@@ -64,6 +71,7 @@ fun ResponsiveLazyColumn(
         contentAlignment = Alignment.TopCenter,
     ) {
         LazyColumn(
+            state = listState,
             modifier =
             listModifier
                 .widthIn(max = screenContentMaxWidth())
@@ -83,7 +91,7 @@ fun SectionTitle(text: String, subtitle: String, modifier: Modifier = Modifier) 
         Text(text, style = MaterialTheme.typography.titleLarge)
         Text(
             subtitle,
-            color = LocalNeonPalette.current.textSecondary,
+            color = LocalAppPalette.current.textSecondary,
             style = MaterialTheme.typography.bodyMedium,
         )
     }
@@ -91,7 +99,7 @@ fun SectionTitle(text: String, subtitle: String, modifier: Modifier = Modifier) 
 
 @Composable
 fun EmptyStateCard(title: String, subtitle: String, modifier: Modifier = Modifier, showSpinner: Boolean = false) {
-    val palette = LocalNeonPalette.current
+    val palette = LocalAppPalette.current
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         shape = RoundedCornerShape(24.dp),
@@ -106,7 +114,7 @@ fun EmptyStateCard(title: String, subtitle: String, modifier: Modifier = Modifie
                 CircularProgressIndicator(
                     modifier = Modifier.size(20.dp),
                     strokeWidth = 2.dp,
-                    color = palette.accentMint,
+                    color = palette.accent,
                 )
                 Spacer(Modifier.width(14.dp))
             }
@@ -120,7 +128,7 @@ fun EmptyStateCard(title: String, subtitle: String, modifier: Modifier = Modifie
 
 @Composable
 fun PermissionCard(title: String, body: String, buttonText: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val palette = LocalNeonPalette.current
+    val palette = LocalAppPalette.current
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         shape = RoundedCornerShape(24.dp),
@@ -137,8 +145,8 @@ fun PermissionCard(title: String, body: String, buttonText: String, onClick: () 
                 onClick = onClick,
                 colors =
                 ButtonDefaults.buttonColors(
-                    containerColor = palette.accentMint,
-                    contentColor = Color.Black,
+                    containerColor = palette.accent,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
                 ),
             ) {
                 Text(buttonText)
@@ -156,20 +164,23 @@ fun SearchField(
     leadingIcon: ImageVector = Icons.Default.Search,
     trailing: @Composable (() -> Unit)? = null,
 ) {
-    val palette = LocalNeonPalette.current
+    val palette = LocalAppPalette.current
+    val focusManager = LocalFocusManager.current
     TextField(
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
         value = query,
         onValueChange = onValueChange,
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(28.dp),
         placeholder = { Text(placeholder) },
         leadingIcon = { Icon(leadingIcon, contentDescription = null) },
         trailingIcon = trailing,
         singleLine = true,
         colors =
         TextFieldDefaults.colors(
-            focusedContainerColor = MaterialTheme.colorScheme.surface,
-            unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+            focusedContainerColor = palette.surfaceMuted,
+            unfocusedContainerColor = palette.surfaceMuted,
             focusedIndicatorColor = Color.Transparent,
             unfocusedIndicatorColor = Color.Transparent,
             disabledIndicatorColor = Color.Transparent,
@@ -177,7 +188,7 @@ fun SearchField(
             unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
             focusedPlaceholderColor = palette.textSecondary,
             unfocusedPlaceholderColor = palette.textSecondary,
-            focusedLeadingIconColor = palette.accentMint,
+            focusedLeadingIconColor = palette.accent,
             unfocusedLeadingIconColor = palette.textSecondary,
         ),
     )
@@ -185,12 +196,11 @@ fun SearchField(
 
 @Composable
 fun MetaChip(text: String, icon: ImageVector, modifier: Modifier = Modifier) {
-    val palette = LocalNeonPalette.current
+    val palette = LocalAppPalette.current
     Row(
         modifier =
         modifier
             .background(palette.surfaceMuted, RoundedCornerShape(999.dp))
-            .border(1.dp, palette.outline, RoundedCornerShape(999.dp))
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -206,57 +216,31 @@ fun MetaChip(text: String, icon: ImageVector, modifier: Modifier = Modifier) {
     }
 }
 
+/** 保留整格触控区，只用文字粗细与短下划线标出当前项。 */
 @Composable
-fun StatsRow(
-    firstLabel: String,
-    firstValue: String,
-    secondLabel: String,
-    secondValue: String,
-    compact: Boolean,
-    modifier: Modifier = Modifier,
-) {
-    val palette = LocalNeonPalette.current
-    val firstAccent = listOf(palette.accentMint, palette.accentSky)
-    val secondAccent = listOf(palette.accentPink, palette.accentGold)
-
-    if (compact) {
-        Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            StatCard(firstLabel, firstValue, Modifier.fillMaxWidth(), firstAccent)
-            StatCard(secondLabel, secondValue, Modifier.fillMaxWidth(), secondAccent)
-        }
-    } else {
-        Row(modifier = modifier, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            StatCard(firstLabel, firstValue, Modifier.weight(1f), firstAccent)
-            StatCard(secondLabel, secondValue, Modifier.weight(1f), secondAccent)
-        }
-    }
-}
-
-@Composable
-private fun StatCard(title: String, value: String, modifier: Modifier = Modifier, accent: List<Color>) {
-    val palette = LocalNeonPalette.current
-    Card(
-        modifier = modifier,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        shape = RoundedCornerShape(16.dp),
-        border = BorderStroke(1.dp, palette.outline),
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 18.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            // 纯装饰图形，对读屏用户隐藏，数值与标题由下方文本表达。
-            Canvas(
-                modifier =
-                Modifier
-                    .size(width = 42.dp, height = 28.dp)
-                    .clearAndSetSemantics { },
+internal fun CatalogTabs(labels: List<String>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
+    val palette = LocalAppPalette.current
+    Row(modifier.fillMaxWidth().selectableGroup()) {
+        labels.forEachIndexed { index, label ->
+            val active = index == selected
+            Box(
+                Modifier.weight(1f).heightIn(min = 48.dp).selectable(
+                    selected = active,
+                    role = Role.Tab,
+                    onClick = { onSelect(index) },
+                ),
+                contentAlignment = Alignment.Center,
             ) {
-                drawCircle(accent.first(), radius = 14.dp.toPx(), center = Offset(15.dp.toPx(), 14.dp.toPx()))
-                drawCircle(accent.last(), radius = 14.dp.toPx(), center = Offset(27.dp.toPx(), 14.dp.toPx()))
+                Text(
+                    label,
+                    modifier = Modifier.padding(vertical = 10.dp),
+                    color = if (active) MaterialTheme.colorScheme.onSurface else palette.textSecondary,
+                    fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+                )
+                if (active) {
+                    Box(Modifier.align(Alignment.BottomCenter).size(24.dp, 3.dp).background(palette.accent, RoundedCornerShape(2.dp)))
+                }
             }
-            Text(value, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-            Text(title, color = palette.textSecondary, style = MaterialTheme.typography.bodySmall)
         }
     }
 }

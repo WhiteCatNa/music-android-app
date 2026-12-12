@@ -1,0 +1,77 @@
+package com.example.freemusic.ui
+
+import android.app.Application
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.viewModelScope
+import com.example.freemusic.domain.model.BiliPage
+import com.example.freemusic.domain.model.Outcome
+import com.example.freemusic.domain.model.SearchSource
+import com.example.freemusic.domain.repository.MusicRepository
+import com.example.freemusic.domain.usecase.SearchTracksUseCase
+import com.example.freemusic.settings.SearchHistoryStore
+import com.example.freemusic.ui.search.SearchViewModel
+import io.mockk.coEvery
+import io.mockk.coVerify
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.verify
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.Assert.assertEquals
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(application = Application::class, sdk = [33])
+class SearchViewModelTest {
+    @Test
+    fun localStaysPrivateAndTypingDebouncesWhileSharedLinksKeepOnlyTheId() = runTest {
+        val songs = mockk<MusicRepository>()
+        val store = mockk<SearchHistoryStore>(relaxed = true)
+        every { store.history } returns flowOf(emptyList())
+        coEvery { songs.searchBili(any(), any()) } returns Outcome.Success(BiliPage(emptyList(), false))
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val saved = SavedStateHandle()
+        val vm = SearchViewModel(SearchTracksUseCase(songs, mockk()), store, saved)
+        try {
+            vm.uiState.launchIn(backgroundScope)
+            vm.searchState.launchIn(backgroundScope)
+            vm.biliState.launchIn(backgroundScope)
+            vm.onSourceChange(SearchSource.LOCAL)
+            vm.onQueryChange("本地内容")
+            advanceTimeBy(1000L)
+            coVerify(exactly = 0) { songs.searchBili(any(), any()) }
+            vm.onSourceChange(SearchSource.BILIBILI)
+            vm.onQueryChange("晴")
+            advanceTimeBy(250L)
+            vm.onQueryChange("晴天")
+            advanceTimeBy(450L)
+            coVerify(exactly = 1) { songs.searchBili("晴天", 1) }
+            coVerify(exactly = 1) { songs.searchBili(any(), any()) }
+            vm.onQueryChange("https://www.bilibili.com/video/BV1abcDE1234?share=123")
+            vm.onSourceChange(SearchSource.ALL)
+            advanceTimeBy(450L)
+            vm.onResultPlayed()
+            runCurrent()
+            assertEquals("BV1abcDE1234", saved.get<String>("search_query"))
+            coVerify(exactly = 1) { songs.searchBili("BV1abcDE1234", 1) }
+            coVerify { store.record("BV1abcDE1234") }
+            verify(exactly = 0) { songs.searchSources(any()) }
+        } finally {
+            vm.viewModelScope.cancel()
+            Dispatchers.resetMain()
+        }
+    }
+}

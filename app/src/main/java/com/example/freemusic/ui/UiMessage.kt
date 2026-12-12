@@ -2,6 +2,7 @@ package com.example.freemusic.ui
 
 import androidx.annotation.StringRes
 import com.example.freemusic.R
+import com.example.freemusic.domain.model.Alternate
 import com.example.freemusic.domain.model.AppError
 import com.example.freemusic.domain.model.PlaybackError
 
@@ -15,6 +16,7 @@ data class UiMessage(
     val formatArgs: List<Any> = emptyList(),
     @StringRes val actionRes: Int? = null,
     val action: (() -> Unit)? = null,
+    val alternate: Alternate? = null,
 ) {
     companion object {
         private var counter = 0L
@@ -30,9 +32,10 @@ data class UiMessage(
 
 @StringRes
 fun AppError.toMessageRes(): Int = when (this) {
-    AppError.Network, AppError.Timeout -> R.string.error_network
+    AppError.Network -> R.string.error_network
+    AppError.Timeout -> R.string.error_request_timeout
     AppError.CatalogNotConfigured -> R.string.error_generic
-    is AppError.Server -> R.string.error_generic
+    is AppError.Server -> if (code == 429) R.string.error_rate_limit else R.string.error_generic
     is AppError.Unknown -> R.string.error_generic
 }
 

@@ -7,12 +7,14 @@ import com.example.freemusic.domain.model.DownloadRequestResult
 import com.example.freemusic.domain.model.DownloadState
 import com.example.freemusic.domain.model.PlayerState
 import com.example.freemusic.domain.model.Track
+import com.example.freemusic.domain.model.alternate
 import com.example.freemusic.domain.repository.DownloadRepository
 import com.example.freemusic.domain.repository.LibraryRepository
 import com.example.freemusic.player.PlayerConnection
 import com.example.freemusic.ui.UiMessage
 import com.example.freemusic.ui.toMessageRes
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -52,7 +54,14 @@ constructor(
         viewModelScope.launch {
             playerConnection.state.collect { state ->
                 val error = state.error ?: return@collect
-                mutableMessage.update { UiMessage.of(error.toMessageRes()) }
+                val message = when {
+                    state.currentTrack?.isBiliAudio == true -> R.string.bili_unavailable
+                    state.currentTrack?.isNetease == true -> R.string.netease_unavailable
+                    else -> error.toMessageRes()
+                }
+                val alternate = state.currentTrack?.alternate()
+                val button = if (alternate == null) null else R.string.find_version
+                mutableMessage.update { UiMessage.of(message, actionRes = button).copy(alternate = alternate) }
                 playerConnection.clearError()
             }
         }
@@ -66,9 +75,18 @@ constructor(
 
     fun skipPrevious() = playerConnection.skipPrevious()
 
+    fun seekToLine(ms: Long) = playerConnection.seekTo(ms)
+
     fun seekToFraction(fraction: Float) = playerConnection.seekToFraction(fraction)
 
     fun playQueueItem(index: Int) = playerConnection.playAt(index)
+
+    fun appendToQueue(track: Track) {
+        playerConnection.append(track) { added ->
+            val message = if (added) R.string.queue_appended else R.string.queue_already_present
+            postMessage(UiMessage.of(message, listOf(track.title)))
+        }
+    }
 
     fun removeQueueItem(index: Int) = playerConnection.removeFromQueue(index)
 
@@ -77,13 +95,14 @@ constructor(
     fun cycleRepeatMode() = playerConnection.cycleRepeatMode()
 
     fun toggleFavorite(track: Track) {
-        viewModelScope.launch { libraryRepository.toggleFavorite(track) }
+        change { libraryRepository.toggleFavorite(track) }
     }
 
     fun download(track: Track) {
-        viewModelScope.launch {
+        change {
             val messageRes =
                 when (downloadRepository.enqueue(track)) {
+                    DownloadRequestResult.Failed -> R.string.download_failed
                     DownloadRequestResult.Enqueued -> R.string.download_queued
                     DownloadRequestResult.AlreadyDownloaded -> R.string.download_completed
                     DownloadRequestResult.NotAllowed -> R.string.download_not_allowed
@@ -93,10 +112,27 @@ constructor(
         }
     }
 
+    fun cancelDownload(track: Track) {
+        change { downloadRepository.cancel(track.id) }
+    }
+
     fun deleteDownload(track: Track) {
-        viewModelScope.launch {
+        change {
             downloadRepository.delete(track.id)
             mutableMessage.update { UiMessage.of(R.string.download_deleted) }
+        }
+    }
+
+    private fun change(action: suspend () -> Unit) {
+        viewModelScope.launch {
+            try {
+                action()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                android.util.Log.w("Player", "未能更新收藏或下载", error)
+                postMessage(UiMessage.of(R.string.error_generic))
+            }
         }
     }
 

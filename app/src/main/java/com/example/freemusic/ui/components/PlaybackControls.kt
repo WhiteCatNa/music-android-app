@@ -3,26 +3,22 @@ package com.example.freemusic.ui.components
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Repeat
-import androidx.compose.material.icons.filled.RepeatOne
-import androidx.compose.material.icons.filled.Shuffle
-import androidx.compose.material.icons.filled.SkipNext
-import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -33,8 +29,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -43,17 +37,16 @@ import androidx.compose.ui.unit.dp
 import com.example.freemusic.R
 import com.example.freemusic.domain.model.RepeatMode
 import com.example.freemusic.domain.model.toDurationText
-import com.example.freemusic.ui.theme.LocalNeonPalette
+import com.example.freemusic.ui.theme.LocalAppPalette
 
 @Composable
 fun PlayPauseButton(playing: Boolean, size: Dp, modifier: Modifier = Modifier) {
-    val palette = LocalNeonPalette.current
     Box(
         modifier =
         modifier
             .size(size)
             .clip(CircleShape)
-            .background(Brush.linearGradient(listOf(palette.accentMint, palette.accentPink))),
+            .border(1.7.dp, MaterialTheme.colorScheme.onSurface, CircleShape),
         contentAlignment = Alignment.Center,
     ) {
         Crossfade(
@@ -62,10 +55,10 @@ fun PlayPauseButton(playing: Boolean, size: Dp, modifier: Modifier = Modifier) {
             label = "playPauseCrossfade",
         ) { isPlaying ->
             Icon(
-                if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                if (isPlaying) MusicIcons.Pause else Icons.Default.PlayArrow,
                 contentDescription = null,
                 modifier = Modifier.size(size * 0.52f),
-                tint = Color.Black,
+                tint = MaterialTheme.colorScheme.onSurface,
             )
         }
     }
@@ -81,36 +74,36 @@ fun TransportControls(
     onNext: () -> Unit,
     modifier: Modifier = Modifier,
     compact: Boolean = false,
-    buttonSize: Dp = 82.dp,
+    buttonSize: Dp = 64.dp,
 ) {
     val playPauseLabel = stringResource(if (playing) R.string.player_pause else R.string.player_play)
 
     Row(
         modifier = modifier,
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center,
+        horizontalArrangement = Arrangement.SpaceEvenly,
     ) {
         if (!compact) {
             IconButton(onClick = onPrevious, enabled = hasPrevious) {
                 Icon(
-                    Icons.Default.SkipPrevious,
+                    MusicIcons.SkipPrevious,
                     contentDescription = stringResource(R.string.player_previous),
-                    modifier = Modifier.size(38.dp),
+                    modifier = Modifier.size(31.dp),
                 )
             }
         }
         IconButton(
             onClick = onPlayPause,
-            modifier = Modifier.semantics { contentDescription = playPauseLabel },
+            modifier = Modifier.size(buttonSize.coerceAtLeast(48.dp)).semantics { contentDescription = playPauseLabel },
         ) {
             PlayPauseButton(playing = playing, size = buttonSize)
         }
         if (!compact) {
             IconButton(onClick = onNext, enabled = hasNext) {
                 Icon(
-                    Icons.Default.SkipNext,
+                    MusicIcons.SkipNext,
                     contentDescription = stringResource(R.string.player_next),
-                    modifier = Modifier.size(38.dp),
+                    modifier = Modifier.size(31.dp),
                 )
             }
         }
@@ -120,9 +113,10 @@ fun TransportControls(
 /**
  * 拖动过程中用本地状态接管进度，避免播放器每 500ms 的位置回调把滑块拽回去。
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PlaybackProgress(positionMs: Long, durationMs: Long, onSeekToFraction: (Float) -> Unit, modifier: Modifier = Modifier) {
-    val palette = LocalNeonPalette.current
+    val palette = LocalAppPalette.current
     var dragging by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(0f) }
 
@@ -147,12 +141,15 @@ fun PlaybackProgress(positionMs: Long, durationMs: Long, onSeekToFraction: (Floa
             Modifier
                 .fillMaxWidth()
                 .semantics { contentDescription = seekBarLabel },
-            colors =
-            SliderDefaults.colors(
-                thumbColor = palette.accentMint,
-                activeTrackColor = palette.accentMint,
-                inactiveTrackColor = palette.outline,
-            ),
+            thumb = {
+                Box(Modifier.size(12.dp).background(MaterialTheme.colorScheme.onSurface, CircleShape))
+            },
+            track = { slider ->
+                val color = MaterialTheme.colorScheme.onSurface
+                Box(Modifier.fillMaxWidth().height(3.dp).background(color.copy(alpha = 0.24f), CircleShape)) {
+                    Box(Modifier.fillMaxWidth(slider.value.coerceIn(0f, 1f)).height(3.dp).background(color, CircleShape))
+                }
+            },
         )
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -174,25 +171,25 @@ fun PlaybackProgress(positionMs: Long, durationMs: Long, onSeekToFraction: (Floa
 
 @Composable
 fun ShuffleButton(enabled: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val palette = LocalNeonPalette.current
+    val palette = LocalAppPalette.current
     IconButton(onClick = onClick, modifier = modifier) {
         Icon(
-            Icons.Default.Shuffle,
+            MusicIcons.Shuffle,
             contentDescription =
             stringResource(
                 if (enabled) R.string.player_shuffle_on else R.string.player_shuffle_off,
             ),
-            tint = if (enabled) palette.accentMint else palette.textSecondary,
+            tint = if (enabled) palette.accent else palette.textSecondary,
         )
     }
 }
 
 @Composable
 fun RepeatButton(mode: RepeatMode, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val palette = LocalNeonPalette.current
+    val palette = LocalAppPalette.current
     IconButton(onClick = onClick, modifier = modifier) {
         Icon(
-            imageVector = if (mode == RepeatMode.ONE) Icons.Default.RepeatOne else Icons.Default.Repeat,
+            imageVector = if (mode == RepeatMode.ONE) MusicIcons.RepeatOne else MusicIcons.Repeat,
             contentDescription =
             stringResource(
                 when (mode) {
@@ -201,7 +198,7 @@ fun RepeatButton(mode: RepeatMode, onClick: () -> Unit, modifier: Modifier = Mod
                     RepeatMode.ONE -> R.string.player_repeat_one
                 },
             ),
-            tint = if (mode == RepeatMode.OFF) palette.textSecondary else palette.accentMint,
+            tint = if (mode == RepeatMode.OFF) palette.textSecondary else palette.accent,
         )
     }
 }

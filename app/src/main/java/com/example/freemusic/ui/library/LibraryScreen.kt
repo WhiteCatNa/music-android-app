@@ -1,33 +1,40 @@
 package com.example.freemusic.ui.library
 
-import androidx.compose.foundation.BorderStroke
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
-import androidx.compose.material.icons.filled.LibraryMusic
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -37,182 +44,298 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.freemusic.R
 import com.example.freemusic.domain.model.Playlist
 import com.example.freemusic.domain.model.Track
+import com.example.freemusic.ui.components.CatalogTabs
 import com.example.freemusic.ui.components.CompactTrackRow
 import com.example.freemusic.ui.components.DeleteIconButton
 import com.example.freemusic.ui.components.EmptyStateCard
+import com.example.freemusic.ui.components.MusicIcons
+import com.example.freemusic.ui.components.PlaylistButton
 import com.example.freemusic.ui.components.ResponsiveLazyColumn
-import com.example.freemusic.ui.components.SearchField
-import com.example.freemusic.ui.components.SectionTitle
-import com.example.freemusic.ui.components.StatsRow
-import com.example.freemusic.ui.theme.LocalNeonPalette
-import com.example.freemusic.ui.util.isCompactWidth
+import com.example.freemusic.ui.components.albumLandscape
+import com.example.freemusic.ui.theme.LocalAppPalette
 
 @Composable
 fun LibraryScreen(
     state: LibraryUiState,
+    localCount: Int?,
     onPlay: (Track, List<Track>) -> Unit,
+    onLocal: () -> Unit,
+    onSelect: (Long?) -> Unit,
     onCreatePlaylist: (String) -> Unit,
     onDeletePlaylist: (Playlist) -> Unit,
     onDeleteDownload: (Track) -> Unit,
-    modifier: Modifier = Modifier,
+    onAdd: (Track) -> Unit,
+    onMove: (Int, Int) -> Unit,
+    onRemove: (Track) -> Unit,
+    tab: LibraryTab = LibraryTab.PLAYLISTS,
+    onTabChange: (LibraryTab) -> Unit = {},
+    currentId: String? = null,
+    playing: Boolean = false,
+    onToggle: () -> Unit = {},
 ) {
-    val palette = LocalNeonPalette.current
-    var playlistName by rememberSaveable { mutableStateOf("") }
+    var creating by rememberSaveable { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf<Playlist?>(null) }
+    val selected = state.selected
+    BackHandler(enabled = selected != null) { onSelect(null) }
+    val tracks = state.tracksFor(tab)
+    val scheme = MaterialTheme.colorScheme
+    androidx.compose.runtime.key(selected?.id, tab) {
+        ResponsiveLazyColumn(
+            gradient = Brush.verticalGradient(listOf(LocalAppPalette.current.backgroundGlow, scheme.background)),
+            contentPadding = PaddingValues(vertical = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            item("heading") {
+                LibraryHeading(selected, localCount, onSelect, onLocal) { deleting = it }
+            }
+            if (selected == null) {
+                item("tabs") {
+                    CatalogTabs(
+                        LibraryTab.entries.map { stringResource(it.title) },
+                        tab.ordinal,
+                        { onTabChange(LibraryTab.entries[it]) },
+                    )
+                }
+            }
+            if (selected == null && tab == LibraryTab.PLAYLISTS) {
+                item("create") {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(stringResource(R.string.home_lists), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                        TextButton(onClick = { creating = true }) {
+                            Icon(Icons.Default.Add, null, Modifier.size(19.dp))
+                            Text(stringResource(R.string.library_create_playlist))
+                        }
+                    }
+                }
+                if (state.playlists.isEmpty()) {
+                    item { EmptyStateCard(stringResource(R.string.library_no_lists), stringResource(R.string.library_list_hint)) }
+                }
+                items(state.playlists, key = { it.id }) { playlist ->
+                    PlaylistItem(playlist, { onSelect(playlist.id) }) {
+                        DeleteIconButton(stringResource(R.string.library_playlist_delete), { deleting = playlist })
+                    }
+                }
+            } else if (tracks.isEmpty()) {
+                item {
+                    LibraryEmpty(selected != null, tab == LibraryTab.OFFLINE)
+                }
+            } else {
+                item("play-all") {
+                    Button(onClick = { onPlay(tracks.first(), tracks) }) {
+                        Icon(Icons.Default.PlayArrow, null)
+                        Text(stringResource(R.string.play_all, tracks.size))
+                    }
+                }
+                itemsIndexed(tracks, key = { _, t -> t.id }) { index, track ->
+                    CompactTrackRow(
+                        track,
+                        { if (currentId == track.id) onToggle() else onPlay(track, tracks) },
+                        isCurrent = currentId == track.id,
+                        isPlaying = playing,
+                    ) {
+                        when {
+                            selected != null -> TrackMenu(index, tracks.size, onMove) { onRemove(track) }
+                            tab == LibraryTab.OFFLINE -> DeleteIconButton(stringResource(R.string.download_delete), {
+                                onDeleteDownload(track)
+                            })
+                            else -> PlaylistButton { onAdd(track) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if (creating) {
+        PlaylistDialog(emptyList(), { creating = false }, onCreatePlaylist)
+    }
+    deleting?.let { playlist ->
+        AlertDialog(
+            onDismissRequest = { deleting = null },
+            title = { Text(stringResource(R.string.library_playlist_delete)) },
+            text = { Text(stringResource(R.string.confirm_playlist_delete, playlist.name)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    deleting = null
+                    onDeletePlaylist(playlist)
+                }) {
+                    Text(stringResource(R.string.delete), color = scheme.error)
+                }
+            },
+            dismissButton = { TextButton(onClick = { deleting = null }) { Text(stringResource(R.string.cancel)) } },
+        )
+    }
+}
 
-    ResponsiveLazyColumn(
-        gradient =
-        Brush.verticalGradient(
-            listOf(Color(0xFF10172D), palette.backgroundGlow, MaterialTheme.colorScheme.background),
-        ),
-        modifier = modifier.imePadding(),
-        contentPadding = PaddingValues(top = 24.dp, bottom = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        item { SectionTitle(stringResource(R.string.library_title), stringResource(R.string.library_subtitle)) }
-        item {
-            StatsRow(
-                firstLabel = stringResource(R.string.library_stat_favorites),
-                firstValue = state.favorites.size.toString(),
-                secondLabel = stringResource(R.string.library_stat_local),
-                secondValue = state.localTrackCount.toString(),
-                compact = isCompactWidth(threshold = 360),
-            )
-        }
-        item {
-            SearchField(
-                query = playlistName,
-                onValueChange = { playlistName = it },
-                placeholder = stringResource(R.string.library_playlist_name_hint),
-                leadingIcon = Icons.AutoMirrored.Filled.PlaylistAdd,
-            )
-        }
-        item {
-            Button(
+@Composable
+private fun LibraryEmpty(playlist: Boolean, offline: Boolean) {
+    val (title, subtitle) = when {
+        playlist -> R.string.library_no_tracks to R.string.library_list_hint
+        offline -> R.string.library_downloads_empty_title to R.string.library_downloads_empty_body
+        else -> R.string.library_favorites_empty_title to R.string.library_favorites_empty_body
+    }
+    EmptyStateCard(stringResource(title), stringResource(subtitle))
+}
+
+@Composable
+private fun TrackMenu(index: Int, count: Int, onMove: (Int, Int) -> Unit, onRemove: () -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { open = true }) { Icon(Icons.Default.MoreVert, stringResource(R.string.track_options)) }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.move_up)) },
+                enabled = index > 0,
                 onClick = {
-                    onCreatePlaylist(playlistName)
-                    playlistName = ""
+                    open = false
+                    onMove(index, index - 1)
                 },
-                enabled = playlistName.isNotBlank(),
-                modifier = Modifier.fillMaxWidth(),
-                colors =
-                ButtonDefaults.buttonColors(
-                    containerColor = palette.accentPink,
-                    contentColor = Color.Black,
-                ),
-            ) {
-                Icon(Icons.AutoMirrored.Filled.PlaylistAdd, contentDescription = null)
-                Spacer(Modifier.width(8.dp))
-                Text(stringResource(R.string.library_create_playlist))
-            }
-        }
-
-        item {
-            SectionTitle(
-                stringResource(R.string.library_section_playlists),
-                stringResource(R.string.library_section_playlists_subtitle),
             )
-        }
-        items(state.playlists, key = { it.id }) { playlist ->
-            PlaylistRow(playlist = playlist, onDelete = { onDeletePlaylist(playlist) })
-        }
-
-        item {
-            SectionTitle(
-                stringResource(R.string.library_section_favorites),
-                stringResource(R.string.library_section_favorites_subtitle),
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.move_down)) },
+                enabled = index < count - 1,
+                onClick = {
+                    open = false
+                    onMove(index, index + 1)
+                },
             )
-        }
-        if (state.favorites.isEmpty()) {
-            item {
-                EmptyStateCard(
-                    stringResource(R.string.library_favorites_empty_title),
-                    stringResource(R.string.library_favorites_empty_body),
-                )
-            }
-        } else {
-            items(state.favorites, key = { "fav-${it.id}" }) { track ->
-                CompactTrackRow(
-                    track = track,
-                    downloadState = state.downloadStates[track.id],
-                    onPlay = { onPlay(track, state.favorites) },
-                )
-            }
-        }
-
-        item {
-            SectionTitle(
-                stringResource(R.string.library_section_downloads),
-                stringResource(R.string.library_section_downloads_subtitle),
-            )
-        }
-        if (state.downloadedTracks.isEmpty()) {
-            item {
-                EmptyStateCard(
-                    stringResource(R.string.library_downloads_empty_title),
-                    stringResource(R.string.library_downloads_empty_body),
-                )
-            }
-        } else {
-            items(state.downloadedTracks, key = { "dl-${it.id}" }) { track ->
-                CompactTrackRow(
-                    track = track,
-                    downloadState = state.downloadStates[track.id],
-                    onPlay = { onPlay(track, state.downloadedTracks) },
-                    trailingAction = {
-                        DeleteIconButton(
-                            contentDescription = stringResource(R.string.download_delete),
-                            onClick = { onDeleteDownload(track) },
-                        )
-                    },
-                )
-            }
+            DropdownMenuItem(text = { Text(stringResource(R.string.remove_from_playlist)) }, onClick = {
+                open = false
+                onRemove()
+            })
         }
     }
 }
 
 @Composable
-private fun PlaylistRow(playlist: Playlist, onDelete: () -> Unit) {
-    val palette = LocalNeonPalette.current
-    Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        shape = RoundedCornerShape(22.dp),
-        border = BorderStroke(1.dp, palette.outline),
-        modifier = Modifier.fillMaxWidth(),
+private fun PlaylistItem(playlist: Playlist, onClick: () -> Unit, trailing: (@Composable () -> Unit)? = null) {
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        Box(
+            Modifier.size(56.dp).clip(RoundedCornerShape(10.dp)).albumLandscape(playlist.id.hashCode() and Int.MAX_VALUE),
+            contentAlignment = Alignment.Center,
         ) {
-            Box(
-                modifier =
-                Modifier
-                    .size(56.dp)
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(
-                        Brush.linearGradient(
-                            listOf(palette.accentMint, palette.accentPink, palette.accentSky),
-                        ),
-                    ),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(Icons.Default.LibraryMusic, contentDescription = null, tint = Color.Black)
-            }
-            Spacer(Modifier.width(14.dp))
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(playlist.name, fontWeight = FontWeight.SemiBold)
-                Text(
-                    stringResource(R.string.library_playlist_track_count, playlist.trackCount),
-                    color = palette.textSecondary,
-                )
-            }
-            DeleteIconButton(
-                contentDescription = stringResource(R.string.library_playlist_delete),
-                onClick = onDelete,
+            Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.22f)))
+            Icon(MusicIcons.QueueMusic, null, tint = Color.White)
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(playlist.name, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
+            Text(
+                stringResource(R.string.library_playlist_track_count, playlist.trackCount),
+                style = MaterialTheme.typography.bodySmall,
+                color = LocalAppPalette.current.textSecondary,
             )
         }
+        trailing?.invoke()
     }
+}
+
+@Composable
+fun PlaylistDialog(
+    playlists: List<Playlist>,
+    dismiss: () -> Unit,
+    create: (String) -> Unit,
+    appendToQueue: (() -> Unit)? = null,
+    choose: ((Playlist) -> Unit)? = null,
+) {
+    var name by rememberSaveable { mutableStateOf("") }
+    AlertDialog(
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
+        modifier = Modifier.padding(horizontal = 16.dp),
+        onDismissRequest = dismiss,
+        title = { Text(stringResource(if (choose == null) R.string.library_create_playlist else R.string.add_to)) },
+        text = {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (choose != null) {
+                    LazyColumn(Modifier.fillMaxWidth().heightIn(max = 230.dp)) {
+                        if (appendToQueue != null) {
+                            item("queue") {
+                                TextButton(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    onClick = {
+                                        appendToQueue()
+                                        dismiss()
+                                    },
+                                ) {
+                                    Icon(MusicIcons.QueueMusic, null)
+                                    Text(stringResource(R.string.queue_append), modifier = Modifier.padding(start = 8.dp))
+                                }
+                            }
+                        }
+                        items(playlists, key = { it.id }) { playlist ->
+                            PlaylistItem(playlist, {
+                                choose(playlist)
+                                dismiss()
+                            })
+                        }
+                    }
+                }
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it.take(80) },
+                    singleLine = true,
+                    label = { Text(stringResource(R.string.library_playlist_name_hint)) },
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = name.isNotBlank(), onClick = {
+                create(name.trim())
+                dismiss()
+            }) {
+                Text(stringResource(if (choose == null) R.string.library_create_playlist else R.string.create_and_add))
+            }
+        },
+        dismissButton = { TextButton(onClick = dismiss) { Text(stringResource(R.string.cancel)) } },
+    )
+}
+
+@Composable
+private fun LibraryHeading(
+    selected: Playlist?,
+    localCount: Int?,
+    onSelect: (Long?) -> Unit,
+    onLocal: () -> Unit,
+    onDelete: (Playlist) -> Unit,
+) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        if (selected != null) {
+            IconButton(onClick = { onSelect(null) }) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back))
+            }
+        }
+        Text(
+            selected?.name ?: stringResource(R.string.library_title),
+            style = MaterialTheme.typography.headlineLarge,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        if (selected == null) {
+            TextButton(onClick = onLocal) {
+                val label = if (localCount == null) {
+                    stringResource(R.string.home_section_local)
+                } else {
+                    stringResource(R.string.home_chip_local_count, localCount)
+                }
+                Text(label)
+            }
+        } else {
+            DeleteIconButton(stringResource(R.string.library_playlist_delete), { onDelete(selected) })
+        }
+    }
+}
+
+private fun LibraryUiState.tracksFor(tab: LibraryTab): List<Track> = when {
+    selected != null -> tracks
+    tab == LibraryTab.FAVORITES -> favorites
+    tab == LibraryTab.OFFLINE -> downloadedTracks
+    else -> emptyList()
 }

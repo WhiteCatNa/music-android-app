@@ -4,11 +4,19 @@ import android.app.PendingIntent
 import android.content.Intent
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.example.freemusic.MainActivity
+import com.example.freemusic.data.local.dao.DownloadDao
+import com.example.freemusic.data.remote.BiliAudioApi
+import com.example.freemusic.data.remote.NeteaseAudioApi
 import dagger.hilt.android.AndroidEntryPoint
+import javax.inject.Inject
 
 /**
  * 承载播放器的前台服务。把 ExoPlayer 从 Activity 里搬出来之后，
@@ -17,14 +25,26 @@ import dagger.hilt.android.AndroidEntryPoint
  */
 @AndroidEntryPoint
 class PlaybackService : MediaSessionService() {
+    @Inject lateinit var downloads: DownloadDao
+
+    @Inject lateinit var bili: BiliAudioApi
+
+    @Inject lateinit var netease: NeteaseAudioApi
+
     private var mediaSession: MediaSession? = null
 
+    @androidx.annotation.OptIn(UnstableApi::class)
     override fun onCreate() {
         super.onCreate()
 
+        val sources = DefaultDataSource.Factory(this)
+        val audio = DataSource.Factory {
+            AudioDataSource(sources.createDataSource(), AudioResolver(OfflineAudioResolver(downloads), bili, netease))
+        }
         val player =
             ExoPlayer
                 .Builder(this)
+                .setMediaSourceFactory(DefaultMediaSourceFactory(audio))
                 .setAudioAttributes(
                     AudioAttributes
                         .Builder()
@@ -39,6 +59,10 @@ class PlaybackService : MediaSessionService() {
                 // 息屏后继续持有网络唤醒锁，否则在线流会被系统掐断。
                 .setWakeMode(C.WAKE_MODE_NETWORK)
                 .build()
+
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, true)
+            .build()
 
         mediaSession =
             MediaSession

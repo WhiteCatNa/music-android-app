@@ -1,45 +1,51 @@
 package com.example.freemusic.ui.player
 
-import android.content.ActivityNotFoundException
-import android.content.Intent
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.OpenInNew
-import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.GraphicEq
-import androidx.compose.material.icons.filled.Headphones
-import androidx.compose.material.icons.filled.LibraryMusic
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -47,24 +53,21 @@ import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import com.example.freemusic.R
 import com.example.freemusic.domain.DownloadPolicy
+import com.example.freemusic.domain.model.Alternate
 import com.example.freemusic.domain.model.DownloadState
 import com.example.freemusic.domain.model.DownloadStatus
 import com.example.freemusic.domain.model.PlayerState
 import com.example.freemusic.domain.model.Track
-import com.example.freemusic.domain.model.toDurationText
-import com.example.freemusic.ui.UiMessage
-import com.example.freemusic.ui.components.ArtworkCover
-import com.example.freemusic.ui.components.EmptyStateCard
+import com.example.freemusic.domain.model.alternate
 import com.example.freemusic.ui.components.FavoriteToggle
-import com.example.freemusic.ui.components.MetaChip
+import com.example.freemusic.ui.components.MusicIcons
 import com.example.freemusic.ui.components.PlaybackProgress
+import com.example.freemusic.ui.components.PlaylistButton
 import com.example.freemusic.ui.components.RepeatButton
 import com.example.freemusic.ui.components.ShuffleButton
 import com.example.freemusic.ui.components.TransportControls
-import com.example.freemusic.ui.theme.LocalNeonPalette
-import com.example.freemusic.ui.util.responsiveCoverSize
-import com.example.freemusic.ui.util.screenContentMaxWidth
-import com.example.freemusic.ui.util.screenHorizontalPadding
+import com.example.freemusic.ui.theme.DarkColors
+import com.example.freemusic.ui.theme.LocalAppPalette
 
 @Composable
 fun PlayerScreen(
@@ -79,246 +82,163 @@ fun PlayerScreen(
     onCycleRepeat: () -> Unit,
     onToggleFavorite: (Track) -> Unit,
     onDownload: (Track) -> Unit,
+    onAdd: (Track) -> Unit,
+    onCancel: (Track) -> Unit,
+    onRemove: (Int) -> Unit,
     onDeleteDownload: (Track) -> Unit,
     onQueueItemSelected: (Int) -> Unit,
-    onMessage: (UiMessage) -> Unit,
     modifier: Modifier = Modifier,
+    positionMs: () -> Long = { playerState.positionMs },
+    onCollapse: () -> Unit = {},
+    onDiscover: () -> Unit = {},
+    lyrics: LyricsState = LyricsState(),
+    onLyrics: (Track, Boolean) -> Unit = { _, _ -> },
+    onPickLyrics: (Track) -> Unit = {},
+    onSeekLine: (Long) -> Unit = {},
+    onAlternate: (Alternate) -> Unit = {},
 ) {
-    val palette = LocalNeonPalette.current
     val track = playerState.currentTrack
-
-    Box(
-        modifier =
-        modifier
-            .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    listOf(Color(0xFF181D3A), Color(0xFF12152A), MaterialTheme.colorScheme.background),
-                ),
-            ),
-        contentAlignment = Alignment.TopCenter,
-    ) {
-        if (track == null) {
-            Column(modifier = Modifier.padding(horizontal = screenHorizontalPadding(), vertical = 32.dp)) {
-                EmptyStateCard(
-                    stringResource(R.string.player_empty_title),
-                    stringResource(R.string.player_empty_body),
-                )
-            }
-            return@Box
-        }
-
-        // 内容项数量固定，用普通可滚动 Column 比 LazyColumn 更省一层组合开销。
+    if (track == null) {
         Column(
-            modifier =
-            Modifier
-                .widthIn(max = screenContentMaxWidth())
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = screenHorizontalPadding(), vertical = 32.dp),
+            modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterVertically),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            ArtworkCover(track = track, size = responsiveCoverSize(), cornerRadius = 30.dp)
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        track.title,
-                        style = MaterialTheme.typography.headlineSmall,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.Start,
-                    )
-                    Text(track.artist, color = palette.textSecondary)
-                }
-                FavoriteToggle(
-                    favorite = isFavorite,
-                    onToggle = { onToggleFavorite(track) },
-                )
-            }
-
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                item {
-                    MetaChip(
-                        text =
-                        stringResource(
-                            when {
-                                track.isLocal -> R.string.player_source_local
-                                downloadState?.status == DownloadStatus.COMPLETED -> R.string.player_source_downloaded
-                                else -> R.string.player_source_online
-                            },
-                        ),
-                        icon = Icons.Default.Headphones,
-                    )
-                }
-                item { MetaChip(track.album, Icons.Default.LibraryMusic) }
-                item { MetaChip(track.durationMs.toDurationText(), Icons.Default.GraphicEq) }
-            }
-
-            PlaybackProgress(
-                positionMs = playerState.positionMs,
-                durationMs = playerState.durationMs,
-                onSeekToFraction = onSeekToFraction,
-            )
-
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                ShuffleButton(enabled = playerState.shuffleEnabled, onClick = onToggleShuffle)
-                TransportControls(
-                    playing = playerState.isPlaying,
-                    hasPrevious = playerState.hasPrevious,
-                    hasNext = playerState.hasNext,
-                    onPrevious = onPrevious,
-                    onPlayPause = onPlayPause,
-                    onNext = onNext,
-                    modifier = Modifier.weight(1f),
-                )
-                RepeatButton(mode = playerState.repeatMode, onClick = onCycleRepeat)
-            }
-
-            if (playerState.isBuffering) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(16.dp),
-                        strokeWidth = 2.dp,
-                        color = palette.accentMint,
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        stringResource(R.string.player_buffering),
-                        color = palette.textSecondary,
-                        style = MaterialTheme.typography.labelMedium,
-                    )
-                }
-            }
-
-            DownloadAction(
-                track = track,
-                downloadState = downloadState,
-                onDownload = onDownload,
-                onDeleteDownload = onDeleteDownload,
-            )
-
-            LicenseCard(track = track, onMessage = onMessage)
-
-            if (playerState.queue.size > 1) {
-                QueueSection(
-                    playerState = playerState,
-                    onQueueItemSelected = onQueueItemSelected,
-                )
-            }
+            Icon(MusicIcons.Disc, null, Modifier.size(84.dp), tint = MaterialTheme.colorScheme.primary)
+            Text(stringResource(R.string.player_empty_title), style = MaterialTheme.typography.titleLarge)
+            Text(stringResource(R.string.player_empty_body), color = LocalAppPalette.current.textSecondary)
+            Button(onClick = onDiscover) { Text(stringResource(R.string.player_browse)) }
         }
+        return
     }
-}
-
-@Composable
-private fun DownloadAction(track: Track, downloadState: DownloadState?, onDownload: (Track) -> Unit, onDeleteDownload: (Track) -> Unit) {
-    val status = downloadState?.status ?: DownloadStatus.NOT_DOWNLOADED
-
-    when {
-        track.isLocal ->
-            ActionChip(
-                label = stringResource(R.string.download_local_no_need),
-                icon = Icons.Default.Download,
-                enabled = false,
-                onClick = {},
-            )
-
-        status == DownloadStatus.COMPLETED ->
-            ActionChip(
-                label = stringResource(R.string.download_delete),
-                icon = Icons.Default.Download,
-                enabled = true,
-                onClick = { onDeleteDownload(track) },
-            )
-
-        status == DownloadStatus.RUNNING || status == DownloadStatus.QUEUED ->
-            ActionChip(
-                label = stringResource(R.string.download_in_progress, downloadState?.progressPercent ?: 0),
-                icon = Icons.Default.Download,
-                enabled = false,
-                onClick = {},
-            )
-
-        DownloadPolicy.canDownload(track) ->
-            ActionChip(
-                label =
-                stringResource(
-                    if (status == DownloadStatus.FAILED) R.string.download_failed else R.string.download_allowed,
-                ),
-                icon = Icons.Default.Download,
-                enabled = true,
-                onClick = { onDownload(track) },
-            )
-
-        else ->
-            ActionChip(
-                label = stringResource(R.string.download_not_allowed),
-                icon = Icons.Default.Download,
-                enabled = false,
-                onClick = {},
-            )
+    var words by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(track.id, words) {
+        if (words) onLyrics(track, false)
     }
-}
-
-/**
- * 展示曲目的授权信息与来源页链接。曲库把许可证随曲目一起下发，
- * 但此前界面上从未呈现，既不满足署名要求也让用户无从查证来源。
- */
-@Composable
-private fun LicenseCard(track: Track, onMessage: (UiMessage) -> Unit) {
-    val palette = LocalNeonPalette.current
-    val context = LocalContext.current
-
-    Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        shape = RoundedCornerShape(20.dp),
-        border = BorderStroke(1.dp, palette.outline),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+    var queueOpen by rememberSaveable { mutableStateOf(false) }
+    var details by rememberSaveable { mutableStateOf(false) }
+    var deletingId by rememberSaveable { mutableStateOf<String?>(null) }
+    if (queueOpen) PlaybackQueueSheet(playerState, onQueueItemSelected, onRemove, onPlayPause) { queueOpen = false }
+    if (details) SongDetails(track, downloadState, onAlternate) { details = false }
+    if (deletingId == track.id) {
+        AlertDialog(
+            onDismissRequest = { deletingId = null },
+            title = { Text(stringResource(R.string.player_download_delete_title)) },
+            text = { Text(stringResource(R.string.player_download_delete_hint)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    deletingId = null
+                    onDeleteDownload(track)
+                }) { Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { deletingId = null }) { Text(stringResource(R.string.cancel)) } },
+        )
+    }
+    // 唱片页使用深色底，底部面板沿用用户选择的全局主题。
+    MaterialTheme(colorScheme = DarkColors) {
+        androidx.compose.runtime.CompositionLocalProvider(
+            androidx.compose.material3.LocalContentColor provides DarkColors.onSurface,
         ) {
-            Text(
-                stringResource(R.string.license_section_title),
-                fontWeight = FontWeight.SemiBold,
-                style = MaterialTheme.typography.labelLarge,
-            )
-            Text(
-                text = if (track.isLocal) stringResource(R.string.license_local_track) else track.licenseName,
-                color = palette.textSecondary,
-                style = MaterialTheme.typography.bodySmall,
-            )
-            if (track.licenseUrl.isNotBlank()) {
-                Row(
-                    modifier =
-                    Modifier.clickable {
-                        try {
-                            context.startActivity(Intent(Intent.ACTION_VIEW, track.licenseUrl.toUri()))
-                        } catch (error: ActivityNotFoundException) {
-                            onMessage(UiMessage.of(R.string.license_open_failed))
+            BoxWithConstraints(modifier.fillMaxSize().background(playerBackground(track))) {
+                val narrow = maxWidth < 350.dp
+                val wide = maxWidth >= 560.dp && maxWidth > maxHeight
+                val available = if (wide) maxWidth * 0.42f else maxWidth * 0.79f
+                val discHeight = if (wide) maxHeight * 0.89f else maxHeight - 284.dp
+                val diameter = minOf(available, discHeight / 1.2f, 390.dp).coerceAtLeast(134.dp)
+                val freeSpace = maxHeight - 260.dp - if (wide) 0.dp else diameter * 1.2f
+                val gap = (freeSpace / 5f).coerceIn(5.dp, 44.dp)
+                val disc = Modifier.testTag("player-disc").clickable(
+                    role = Role.Button,
+                    onClickLabel = stringResource(R.string.home_art_hint),
+                ) { details = true }
+                val artwork: @Composable () -> Unit = {
+                    if (words) {
+                        key(track.id) {
+                            LyricsPane(
+                                diameter * 1.2f,
+                                lyrics.forTrack(track.id),
+                                positionMs,
+                                onSeekLine,
+                                { onPickLyrics(track) },
+                                { onLyrics(track, true) },
+                            )
                         }
-                    },
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        Icons.AutoMirrored.Filled.OpenInNew,
-                        contentDescription = null,
-                        tint = palette.accentMint,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        stringResource(R.string.license_view_source),
-                        color = palette.accentMint,
-                        style = MaterialTheme.typography.labelMedium,
+                    } else {
+                        Turntable(track, playerState.isPlaying, diameter, disc)
+                    }
+                }
+                Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+                    if (wide) {
+                        Box(Modifier.widthIn(max = available), contentAlignment = Alignment.Center) { artwork() }
+                    }
+                    LazyColumn(
+                        modifier = Modifier.widthIn(max = 530.dp).fillMaxSize().testTag("player-list"),
+                        contentPadding = PaddingValues(horizontal = if (narrow) 12.dp else 20.dp, vertical = 10.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(gap, Alignment.CenterVertically),
+                    ) {
+                        item("heading") { SongHeader(track, onCollapse) { details = true } }
+                        if (!wide) {
+                            item("art") { artwork() }
+                        }
+                        item("queue") {
+                            Row(Modifier.fillMaxWidth(), Arrangement.SpaceEvenly, Alignment.CenterVertically) {
+                                FavoriteToggle(isFavorite, { onToggleFavorite(track) })
+                                TextButton(onClick = { words = !words }, modifier = Modifier.testTag("lyrics-toggle")) {
+                                    Text(
+                                        stringResource(if (words) R.string.lyrics_hide else R.string.lyrics_show),
+                                        color = DarkColors.onSurface,
+                                    )
+                                }
+                                DownloadAction(
+                                    track,
+                                    downloadState,
+                                    { onDownload(track) },
+                                    { onCancel(track) },
+                                    { deletingId = track.id },
+                                    { details = true },
+                                )
+                                PlaylistButton { onAdd(track) }
+                                if (playerState.queue.isNotEmpty()) {
+                                    val count = stringResource(R.string.player_queue_count, playerState.queue.size)
+                                    Row(
+                                        Modifier.clickable(role = Role.Button) { queueOpen = true }
+                                            .semantics { stateDescription = count }.heightIn(min = 48.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Icon(MusicIcons.QueueMusic, null)
+                                        Text(stringResource(R.string.player_queue_title), style = MaterialTheme.typography.labelMedium)
+                                    }
+                                }
+                            }
+                        }
+                        item("progress-${track.id}") {
+                            PlaybackProgress(positionMs(), playerState.durationMs, onSeekToFraction)
+                        }
+                        item("controls") {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                ShuffleButton(playerState.shuffleEnabled, onToggleShuffle)
+                                TransportControls(
+                                    playing = playerState.isPlaying,
+                                    hasPrevious = playerState.hasPrevious,
+                                    hasNext = playerState.hasNext,
+                                    onPrevious = onPrevious,
+                                    onPlayPause = onPlayPause,
+                                    onNext = onNext,
+                                    modifier = Modifier.weight(1f),
+                                    buttonSize = if (narrow) 56.dp else 64.dp,
+                                )
+                                RepeatButton(playerState.repeatMode, onCycleRepeat)
+                            }
+                        }
+                    }
+                }
+                if (playerState.isBuffering) {
+                    CircularProgressIndicator(
+                        Modifier.align(Alignment.BottomCenter).size(19.dp),
+                        color = DarkColors.onSurface,
+                        strokeWidth = 2.dp,
                     )
                 }
             }
@@ -327,80 +247,125 @@ private fun LicenseCard(track: Track, onMessage: (UiMessage) -> Unit) {
 }
 
 @Composable
-private fun QueueSection(playerState: PlayerState, onQueueItemSelected: (Int) -> Unit) {
-    val palette = LocalNeonPalette.current
-
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+private fun SongHeader(track: Track, collapse: () -> Unit, details: () -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        IconButton(onClick = collapse) {
+            Icon(Icons.Default.KeyboardArrowDown, stringResource(R.string.player_minimize), Modifier.size(30.dp))
+        }
+        Column(
+            Modifier.weight(1f).clickable(onClick = details).padding(horizontal = 4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Text(stringResource(R.string.player_queue_title), fontWeight = FontWeight.SemiBold)
             Text(
-                stringResource(R.string.player_queue_count, playerState.queue.size),
-                color = palette.textSecondary,
-                style = MaterialTheme.typography.labelMedium,
+                track.title,
+                style = MaterialTheme.typography.titleLarge,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                track.artist,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.bodyMedium,
+                color = DarkColors.onSurface.copy(alpha = 0.8f),
             )
         }
-        playerState.queue.forEachIndexed { index, queued ->
-            val isCurrent = index == playerState.currentIndex
-            Row(
-                modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .clickable { onQueueItemSelected(index) }
-                    .padding(vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    "${index + 1}",
-                    color = if (isCurrent) palette.accentMint else palette.textSecondary,
-                    modifier = Modifier.width(28.dp),
-                )
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        queued.title,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        color = if (isCurrent) palette.accentMint else MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        queued.artist,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        color = palette.textSecondary,
-                        style = MaterialTheme.typography.bodySmall,
-                    )
+        IconButton(onClick = details) { Icon(Icons.Default.MoreVert, stringResource(R.string.player_details)) }
+    }
+}
+
+@Composable
+private fun DownloadAction(
+    track: Track,
+    state: DownloadState?,
+    download: () -> Unit,
+    cancel: () -> Unit,
+    delete: () -> Unit,
+    info: () -> Unit,
+) {
+    val status = state?.status ?: DownloadStatus.NOT_DOWNLOADED
+    when {
+        track.isLocal -> {
+            IconButton(onClick = info) {
+                val label = R.string.download_local_no_need
+                Icon(MusicIcons.Disc, stringResource(label))
+            }
+        }
+        status == DownloadStatus.COMPLETED -> {
+            IconButton(onClick = delete) {
+                Icon(MusicIcons.Download, stringResource(R.string.download_delete), tint = DarkColors.primary)
+            }
+        }
+        status == DownloadStatus.QUEUED || status == DownloadStatus.RUNNING -> {
+            val text = if (status == DownloadStatus.QUEUED) {
+                stringResource(R.string.queue_waiting)
+            } else {
+                stringResource(R.string.download_in_progress, state?.progressPercent ?: 0)
+            }
+            val label = stringResource(R.string.download_cancel)
+            IconButton(onClick = cancel, modifier = Modifier.semantics { contentDescription = "$text · $label" }) {
+                if (status == DownloadStatus.QUEUED) {
+                    CircularProgressIndicator(Modifier.size(25.dp), strokeWidth = 2.dp)
+                } else {
+                    CircularProgressIndicator({ (state?.progressPercent ?: 0) / 100f }, Modifier.size(25.dp), strokeWidth = 2.dp)
                 }
-                Text(queued.durationMs.toDurationText(), color = palette.textSecondary)
+                Box(Modifier.size(9.dp).background(DarkColors.onSurface))
+            }
+        }
+        DownloadPolicy.canDownload(track) -> {
+            IconButton(onClick = download) {
+                val label = if (status == DownloadStatus.FAILED) R.string.download_failed else R.string.download_allowed
+                Icon(MusicIcons.Download, stringResource(label))
+            }
+        }
+        else -> Unit
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SongDetails(track: Track, state: DownloadState?, onAlternate: (Alternate) -> Unit, dismiss: () -> Unit) {
+    val source = when {
+        track.isLocal -> stringResource(R.string.player_source_local)
+        state?.isPlayableOffline == true -> stringResource(R.string.player_source_downloaded)
+        else -> track.platform ?: stringResource(R.string.player_source_online)
+    }
+    ModalBottomSheet(onDismissRequest = dismiss, containerColor = MaterialTheme.colorScheme.surface) {
+        Column(
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 22.dp, end = 22.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(track.title, style = MaterialTheme.typography.titleLarge)
+            Text(track.artist, color = LocalAppPalette.current.textSecondary)
+            if (track.album.isNotBlank()) DetailRow(R.string.player_album, track.album)
+            DetailRow(R.string.player_source, source)
+            if (!track.isLocal) {
+                val download = if (DownloadPolicy.canDownload(track)) R.string.download_allowed else R.string.download_not_allowed
+                DetailRow(R.string.player_download, stringResource(download))
+            }
+            DetailRow(
+                R.string.license_section_title,
+                if (track.isLocal) stringResource(R.string.license_local_track) else track.licenseName,
+            )
+            track.alternate()?.let { request ->
+                TextButton(onClick = {
+                    dismiss()
+                    onAlternate(request)
+                }) { Text(stringResource(R.string.find_version)) }
+            }
+            val uri = track.licenseUrl.toUri()
+            if (uri.scheme == "https" || uri.scheme == "http") {
+                SelectionContainer { DetailRow(R.string.license_source, track.licenseUrl) }
             }
         }
     }
 }
 
 @Composable
-private fun ActionChip(label: String, icon: ImageVector, enabled: Boolean, onClick: () -> Unit) {
-    val palette = LocalNeonPalette.current
-    val contentColor = if (enabled) Color.Black else MaterialTheme.colorScheme.onSurface
-
-    Card(
-        colors =
-        CardDefaults.cardColors(
-            containerColor = if (enabled) palette.accentMint else palette.surfaceMuted,
-        ),
-        shape = RoundedCornerShape(999.dp),
-        modifier = Modifier.clickable(enabled = enabled, onClick = onClick),
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(icon, contentDescription = null, tint = contentColor)
-            Spacer(Modifier.width(8.dp))
-            Text(label, color = contentColor)
-        }
+private fun DetailRow(label: Int, value: String) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+        Text(stringResource(label), Modifier.widthIn(min = 70.dp), color = LocalAppPalette.current.textSecondary)
+        Text(value, Modifier.weight(1f), fontWeight = FontWeight.Medium)
     }
 }

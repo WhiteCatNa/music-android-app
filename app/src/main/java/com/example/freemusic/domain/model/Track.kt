@@ -24,6 +24,20 @@ data class Track(
     val source: TrackSource = TrackSource.ONLINE,
 ) {
     val isLocal: Boolean get() = source == TrackSource.LOCAL
+
+    val isNetease: Boolean get() = streamUrl.startsWith("cloudmusic://song/")
+
+    val isBiliAudio: Boolean get() = streamUrl.startsWith("biliaudio://")
+
+    val platform: String?
+        get() = when {
+            isLocal -> null
+            isNetease -> "网易云音乐"
+            isBiliAudio -> "哔哩哔哩"
+            id.startsWith("jamendo-") -> "Jamendo"
+            streamUrl.startsWith("https://api.audius.co/") -> "Audius"
+            else -> null
+        }
 }
 
 fun Long.toDurationText(): String {

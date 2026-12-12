@@ -22,7 +22,8 @@ val FreeMusicTypography =
         headlineLarge =
         defaults.headlineLarge.copy(
             fontWeight = FontWeight.Bold,
-            lineHeight = 44.sp,
+            fontSize = 26.sp,
+            lineHeight = 36.sp,
             lineHeightStyle = chineseLineHeightStyle,
         ),
         headlineSmall =
@@ -34,12 +35,13 @@ val FreeMusicTypography =
         titleLarge =
         defaults.titleLarge.copy(
             fontWeight = FontWeight.Bold,
-            lineHeight = 30.sp,
+            fontSize = 19.sp,
+            lineHeight = 27.sp,
             lineHeightStyle = chineseLineHeightStyle,
         ),
         bodyMedium =
         defaults.bodyMedium.copy(
-            lineHeight = 22.sp,
+            lineHeight = 20.sp,
             lineHeightStyle = chineseLineHeightStyle,
         ),
         bodySmall =

@@ -3,24 +3,28 @@ package com.example.freemusic.ui.search
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.freemusic.domain.model.AppError
+import com.example.freemusic.domain.model.BiliAudioRef
 import com.example.freemusic.domain.model.SearchSource
 import com.example.freemusic.domain.model.SearchState
-import com.example.freemusic.domain.model.Track
+import com.example.freemusic.domain.repository.LocalMusicSource
 import com.example.freemusic.domain.usecase.SearchTracksUseCase
 import com.example.freemusic.settings.SearchHistoryStore
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -31,7 +35,13 @@ data class SearchUiState(
     val history: List<String> = emptyList(),
 )
 
-@OptIn(FlowPreview::class, ExperimentalCoroutinesApi::class)
+internal fun SearchSource.onlyBili(text: String): Boolean = when (this) {
+    SearchSource.BILIBILI -> true
+    SearchSource.LOCAL, SearchSource.NETEASE -> false
+    SearchSource.ALL, SearchSource.ONLINE -> BiliAudioRef.looksLikeLink(text) || BiliAudioRef.extractId(text) != null
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class SearchViewModel
 @Inject
@@ -46,6 +56,9 @@ constructor(
             savedStateHandle.get<String>(KEY_SOURCE)?.let { runCatching { SearchSource.valueOf(it) }.getOrNull() }
                 ?: SearchSource.ALL,
         )
+    private val refresh = MutableStateFlow(0)
+    private val biliRequests = MutableSharedFlow<String>(extraBufferCapacity = 1)
+    private val localLimit = MutableStateFlow(LocalMusicSource.DEFAULT_SEARCH_LIMIT)
     private val localPermissionGranted = MutableStateFlow(false)
 
     private val mutableHistory = MutableStateFlow<List<String>>(emptyList())
@@ -60,39 +73,63 @@ constructor(
             SearchUiState(currentQuery, currentSource, granted, history)
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), SearchUiState())
 
+    val biliState: StateFlow<BiliSearchState> = combine(query, source) { raw, mode ->
+        if (mode.includesBili) raw.trim() else ""
+    }.distinctUntilChanged().flatMapLatest { text ->
+        if (text.isBlank()) {
+            flowOf(BiliSearchState())
+        } else {
+            searchTracks.biliPages(text, biliRequests).catch { emit(BiliSearchState(query = text, failed = true)) }
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), BiliSearchState())
+
+    fun loadMoreBili() {
+        val state = biliState.value
+        if (!state.loading && state.query == query.value.trim()) biliRequests.tryEmit(state.query)
+    }
+
     /**
      * 输入防抖 300ms。早期实现每敲一个字符就打一次 MediaStore 查询和一次网络请求。
      */
     val searchState: StateFlow<SearchState> =
         combine(
-            query.debounce { if (it.isBlank()) 0L else DEBOUNCE_MS }.distinctUntilChanged(),
+            query,
             source,
             localPermissionGranted,
-        ) { currentQuery, currentSource, granted -> Triple(currentQuery, currentSource, granted) }
-            .flatMapLatest { (currentQuery, currentSource, granted) ->
-                flow {
-                    emit(SearchState.Loading)
-                    emit(searchTracks(currentQuery, currentSource, granted))
+            refresh,
+        ) { currentQuery, currentSource, granted, _ -> Triple(currentQuery.trim(), currentSource, granted) }
+            .flatMapLatest { (text, filter, granted) ->
+                val results = when {
+                    filter == SearchSource.LOCAL && !granted -> return@flatMapLatest flowOf(SearchState.Idle)
+                    filter == SearchSource.LOCAL -> {
+                        localLimit.value = LocalMusicSource.DEFAULT_SEARCH_LIMIT
+                        searchTracks.localResults(text, localLimit)
+                    }
+                    filter.onlyBili(text) ->
+                        return@flatMapLatest flowOf(SearchState.Idle)
+                    text.isEmpty() -> return@flatMapLatest flowOf(SearchState.Idle)
+                    else -> searchTracks.results(text, filter, granted)
                 }
+                results.onStart {
+                    emit(SearchState.Loading)
+                    if (text.isNotEmpty()) delay(DEBOUNCE_MS)
+                }.catch { error -> emit(SearchState.Error(AppError.Unknown(error), text)) }
             }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), SearchState.Idle)
-
-    private val mutableQueueSnapshot = MutableStateFlow<List<Track>>(emptyList())
-    val queueSnapshot: StateFlow<List<Track>> = mutableQueueSnapshot.asStateFlow()
 
     init {
         viewModelScope.launch {
             searchHistoryStore.history.collect { history -> mutableHistory.value = history }
         }
-        viewModelScope.launch {
-            searchState.collect { state ->
-                if (state is SearchState.Results) mutableQueueSnapshot.value = state.tracks
-            }
-        }
     }
 
+    fun loadMoreLocal() = localLimit.update { it + LocalMusicSource.DEFAULT_SEARCH_LIMIT }
+
+    fun retry() = refresh.update { it + 1 }
+
     fun onQueryChange(value: String) {
-        query.value = value
-        savedStateHandle[KEY_QUERY] = value
+        val text = if (source.value.includesBili) BiliAudioRef.extractId(value) ?: value else value
+        query.value = text
+        savedStateHandle[KEY_QUERY] = text
     }
 
     fun onSourceChange(value: SearchSource) {
@@ -108,7 +145,7 @@ constructor(
     fun onResultPlayed() {
         val current = query.value.trim()
         if (current.isEmpty()) return
-        viewModelScope.launch { searchHistoryStore.record(current) }
+        viewModelScope.launch { searchHistoryStore.record(BiliAudioRef.extractId(current) ?: current) }
     }
 
     fun clearHistory() {
