@@ -35,7 +35,7 @@ private val identifier = Regex("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 private val licenses = setOf("by", "by-sa", "by-nd", "by-nc", "by-nc-sa", "by-nc-nd", "cc0")
 private const val MIN_DURATION_MS = 60_000L
 
-private fun String?.jamendoUrl(): String? = this?.toHttpUrlOrNull()?.takeIf {
+internal fun String?.jamendoUrl(): String? = this?.toHttpUrlOrNull()?.takeIf {
     it.isHttps &&
         (it.host == "jamendo.com" || it.host.endsWith(".jamendo.com")) &&
         it.username.isEmpty() &&

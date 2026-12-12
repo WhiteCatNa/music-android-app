@@ -5,10 +5,12 @@ import com.example.freemusic.data.remote.readMetadata
 import com.example.freemusic.di.IoDispatcher
 import com.example.freemusic.domain.model.BiliAudioRef
 import com.example.freemusic.domain.model.BiliCatalog
+import com.example.freemusic.domain.model.NeteaseLink
 import com.example.freemusic.domain.model.NeteaseRef
 import com.example.freemusic.domain.model.Outcome
 import com.example.freemusic.domain.model.Track
 import com.example.freemusic.domain.model.getOrNull
+import com.example.freemusic.domain.model.preferRecordings
 import kotlinx.coroutines.CoroutineDispatcher
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.json.JSONArray
@@ -21,6 +23,14 @@ import javax.inject.Singleton
 class NeteaseCatalog @Inject constructor(private val api: NeteaseApi, @IoDispatcher private val io: CoroutineDispatcher) {
     suspend fun search(query: String): Outcome<List<Track>> = catalogRequest(io) {
         val text = query.trim()
+        val link = NeteaseLink.parse(text)
+        if (link != null) {
+            return@catalogRequest if (link.playlist) {
+                playlist(link.number, 50)
+            } else {
+                api.details("[${link.number}]").readMetadata().eligibleSongs().filter { it.id == "netease-${link.number}" }.take(1)
+            }
+        }
         if (text.length !in 1..100 ||
             BiliAudioRef.looksLikeLink(text) ||
             BiliAudioRef.extractId(text) != null
@@ -35,15 +45,21 @@ class NeteaseCatalog @Inject constructor(private val api: NeteaseApi, @IoDispatc
             .filter { it > 0 }.distinct().take(30)
         if (ids.isEmpty()) return@catalogRequest emptyList()
         val details = api.details(ids.joinToString(",", "[", "]")).readMetadata().eligibleSongs().associateBy { it.id }
-        ids.mapNotNull { details["netease-$it"] }
+        ids.mapNotNull { details["netease-$it"] }.preferRecordings(text)
     }
 
     suspend fun featured(): Outcome<List<Track>> = catalogRequest(io) {
-        val root = api.featured().readMetadata().checked()
-        val chart = root.optJSONObject("result") ?: root.optJSONObject("playlist") ?: throw IOException("Missing playlist")
-        if (chart.optLong("id") != 3778678L || chart.optInt("privacy") != 0) throw IOException("Unexpected playlist")
+        playlist(3778678L, 30).take(20)
+    }
+
+    private suspend fun playlist(number: Long, limit: Int): List<Track> {
+        val root = api.playlist(number, limit).readMetadata().checked()
+        val chart = root.optJSONObject("result") ?: root.optJSONObject("playlist")
+        if (chart == null || chart.optLong("id") != number || chart.optInt("privacy", -1) != 0) {
+            throw IOException("Expected a public playlist")
+        }
         val songs = chart.optJSONArray("tracks") ?: throw IOException("Missing tracks")
-        root.eligibleTracks(songs).distinctBy { it.id }.take(20)
+        return root.eligibleTracks(songs).distinctBy { it.id }.take(limit)
     }
 
     suspend fun getTrack(id: String): Track? {

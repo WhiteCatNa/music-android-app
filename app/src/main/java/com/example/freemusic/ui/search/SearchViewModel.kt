@@ -5,8 +5,10 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.freemusic.domain.model.AppError
 import com.example.freemusic.domain.model.BiliAudioRef
+import com.example.freemusic.domain.model.NeteaseLink
 import com.example.freemusic.domain.model.SearchSource
 import com.example.freemusic.domain.model.SearchState
+import com.example.freemusic.domain.repository.AudioInspector
 import com.example.freemusic.domain.repository.LocalMusicSource
 import com.example.freemusic.domain.usecase.SearchTracksUseCase
 import com.example.freemusic.settings.SearchHistoryStore
@@ -38,7 +40,8 @@ data class SearchUiState(
 internal fun SearchSource.onlyBili(text: String): Boolean = when (this) {
     SearchSource.BILIBILI -> true
     SearchSource.LOCAL, SearchSource.NETEASE -> false
-    SearchSource.ALL, SearchSource.ONLINE -> BiliAudioRef.looksLikeLink(text) || BiliAudioRef.extractId(text) != null
+    SearchSource.ALL, SearchSource.ONLINE -> NeteaseLink.parse(text) == null &&
+        (BiliAudioRef.looksLikeLink(text) || BiliAudioRef.extractId(text) != null)
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -49,6 +52,7 @@ constructor(
     private val searchTracks: SearchTracksUseCase,
     private val searchHistoryStore: SearchHistoryStore,
     private val savedStateHandle: SavedStateHandle,
+    val audioInspector: AudioInspector,
 ) : ViewModel() {
     private val query = MutableStateFlow(savedStateHandle[KEY_QUERY] ?: "")
     private val source =
@@ -74,7 +78,7 @@ constructor(
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), SearchUiState())
 
     val biliState: StateFlow<BiliSearchState> = combine(query, source) { raw, mode ->
-        if (mode.includesBili) raw.trim() else ""
+        if (mode.includesBili && (!mode.aggregate || NeteaseLink.parse(raw) == null)) raw.trim() else ""
     }.distinctUntilChanged().flatMapLatest { text ->
         if (text.isBlank()) {
             flowOf(BiliSearchState())
@@ -127,7 +131,11 @@ constructor(
     fun retry() = refresh.update { it + 1 }
 
     fun onQueryChange(value: String) {
-        val text = if (source.value.includesBili) BiliAudioRef.extractId(value) ?: value else value
+        val text = if (source.value == SearchSource.LOCAL) {
+            value
+        } else {
+            NeteaseLink.parse(value)?.canonical ?: BiliAudioRef.extractId(value) ?: value
+        }
         query.value = text
         savedStateHandle[KEY_QUERY] = text
     }
@@ -145,7 +153,8 @@ constructor(
     fun onResultPlayed() {
         val current = query.value.trim()
         if (current.isEmpty()) return
-        viewModelScope.launch { searchHistoryStore.record(BiliAudioRef.extractId(current) ?: current) }
+        val entry = NeteaseLink.parse(current)?.canonical ?: BiliAudioRef.extractId(current) ?: current
+        viewModelScope.launch { searchHistoryStore.record(entry) }
     }
 
     fun clearHistory() {

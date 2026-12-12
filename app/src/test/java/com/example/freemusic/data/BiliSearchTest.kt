@@ -105,6 +105,16 @@ class BiliSearchTest {
     }
 
     @Test
+    fun aMatchingPublisherIdOutranksAnUnrelatedAccountWithTheSameDisplayName() = runBlocking {
+        val namesake = hit.replace("清风", "晴天").replace("乐队", "杰威尔音乐")
+        val publisher = namesake.replace(id, "BV1abcDE1235").replace("\"mid\":123", "\"mid\":1745584728")
+        results = """{"code":0,"data":{"numPages":1,"result":[$namesake,$publisher]}}"""
+        val rows = requireNotNull(source.search("Jay Chou 晴天", 1).getOrNull()).tracks
+        assertEquals(listOf("bilibili-BV1abcDE1235", "bilibili-$id"), rows.map { it.id })
+        assertTrue(rows.all { it.artist.startsWith("UP 主 ·") })
+    }
+
+    @Test
     fun pastingAnIdOrLinkNeverLoadsTheSuppliedAddressOrSendsItToSearch() = runBlocking {
         val song = BiliCatalog.songs.first()
         assertEquals(song.track, source.search(song.bvid, 1).getOrNull()?.tracks?.single())

@@ -9,8 +9,8 @@ import retrofit2.http.Streaming
 /** 访客搜索只读取歌曲资料，播放权限在点歌时重新核对。 */
 interface NeteaseApi {
     @Streaming
-    @GET("api/playlist/detail?id=3778678&n=30")
-    suspend fun featured(): ResponseBody
+    @GET("api/playlist/detail")
+    suspend fun playlist(@Query("id") number: Long, @Query("n") limit: Int): ResponseBody
 
     @Streaming
     @GET("api/search/get/web?type=1&limit=30&offset=0")

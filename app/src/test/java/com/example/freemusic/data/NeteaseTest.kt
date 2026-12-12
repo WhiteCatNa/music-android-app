@@ -11,6 +11,7 @@ import com.example.freemusic.data.remote.NeteaseAudioApi
 import com.example.freemusic.data.repository.NeteaseCatalog
 import com.example.freemusic.data.repository.eligibleSongs
 import com.example.freemusic.di.NetworkModule
+import com.example.freemusic.domain.model.NeteaseLink
 import com.example.freemusic.domain.model.NeteaseRef
 import com.example.freemusic.domain.model.Outcome
 import com.example.freemusic.domain.model.getOrNull
@@ -129,6 +130,51 @@ class NeteaseTest {
         playlist = playlist.replace("privacy\":0", "privacy\":1")
         assertTrue(catalog.featured() is Outcome.Failure)
         assertTrue(requests.all { it.url.encodedPath == "/api/playlist/detail" })
+    }
+
+    @Test
+    fun shareLinksFetchTheRightTrackOrPublicPlaylistWithoutPassingShareParameters() = runBlocking {
+        val url = "https://y.music.163.com/m/song?userid=998&id=123&share=abc"
+        assertEquals("https://music.163.com/song?id=123", NeteaseLink.parse(url)?.canonical)
+        assertEquals("netease-123", catalog.search(url).getOrNull()?.single()?.id)
+        assertEquals("[123]", requests.single().url.queryParameter("ids"))
+        assertTrue(requireNotNull(catalog.search("https://music.163.com/song?id=456").getOrNull()).isEmpty())
+        val link = "https://music.163.com/#/playlist?id=3778678&share=abc"
+        assertEquals("清风", catalog.search(link).getOrNull()?.single()?.title)
+        assertEquals("50", requests.last().url.queryParameter("n"))
+        assertTrue(requests.all { it.url.host == "music.163.com" && !it.url.toString().contains("share") })
+        assertTrue(catalog.search("https://music.163.com/playlist?id=987") is Outcome.Failure)
+        playlist = playlist.replace("privacy\":0", "privacy\":10")
+        assertTrue(catalog.search(link) is Outcome.Failure)
+    }
+
+    @Test
+    fun artistAndTitleOutrankNamesakesButDoNotDropAlternateVersions() = runBlocking {
+        val cover = song.replace("清风", "晴天")
+        val primary = cover.replace("星野", "周杰伦").replace("123", "125")
+        val other = song.replace("星野", "周杰伦").replace("123", "126")
+        details = """{"code":200,"songs":[$cover,$other,$primary]}"""
+        results = """{"code":200,"result":{"songs":[{"id":126},{"id":123},{"id":125}]}}"""
+        val ids = catalog.search("周董 晴天").getOrNull()?.map { it.id }
+        assertEquals(listOf("netease-125", "netease-123", "netease-126"), ids)
+        assertEquals("周杰伦 晴天", requests.first().url.queryParameter("s"))
+    }
+
+    @Test
+    fun malformedLinksNeverTriggerRequests() = runBlocking {
+        for (link in listOf(
+            "https://music.163.com.invalid/song?id=123",
+            "https://music.163.com@invalid.org/song?id=123",
+            "https://music.163.com/song?id=123&id=456",
+            "https://music.163.com/song?id=-2",
+            "https://music.163.com/song?id=1%262",
+            "https://music.163.com/song?id=1234567890123456789",
+            "https://163cn.tv/x",
+        )) {
+            assertNull(NeteaseLink.parse(link))
+            assertTrue(requireNotNull(catalog.search(link).getOrNull()).isEmpty())
+        }
+        assertTrue(requests.isEmpty())
     }
 
     @Test

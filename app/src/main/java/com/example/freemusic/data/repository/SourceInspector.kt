@@ -1,23 +1,29 @@
 package com.example.freemusic.data.repository
 
+import com.example.freemusic.data.remote.AudiusApi
 import com.example.freemusic.data.remote.BiliAudioApi
 import com.example.freemusic.data.remote.NeteaseAudioApi
 import com.example.freemusic.data.remote.isConnectionFailure
 import com.example.freemusic.data.remote.readBytesUpTo
 import com.example.freemusic.di.IoDispatcher
+import com.example.freemusic.domain.model.AudioStatus
+import com.example.freemusic.domain.model.BiliAudioRef
 import com.example.freemusic.domain.model.BiliCatalog
 import com.example.freemusic.domain.model.NeteaseRef
 import com.example.freemusic.domain.model.Outcome
 import com.example.freemusic.domain.model.Track
 import com.example.freemusic.domain.model.getOrNull
 import com.example.freemusic.domain.model.map
+import com.example.freemusic.domain.repository.AudioInspector
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.io.FileNotFoundException
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
@@ -34,11 +40,10 @@ data class SourceCheck(
     val search: Boolean,
     val sample: Track?,
     val responded: Boolean,
-    val hasMatch: Boolean = sample !=
-        null,
+    val hasMatch: Boolean = (sample != null),
 )
 
-/** 仅在用户点击检测后执行。使用固定的公开关键词，不上传播放记录。检测不改变播放队列。 */
+/** 仅在用户点击检测后执行。设置页使用固定关键词，搜索页仅核对选中的候选，不上传播放记录。检测不改变播放队列。 */
 class SourceInspector @Inject constructor(
     private val bili: BiliSearch,
     private val biliAudio: BiliAudioApi,
@@ -48,7 +53,7 @@ class SourceInspector @Inject constructor(
     private val jamendo: JamendoCatalog,
     client: OkHttpClient,
     @IoDispatcher private val io: CoroutineDispatcher,
-) {
+) : AudioInspector {
     private val http = client.newBuilder().cache(null).followSslRedirects(false).callTimeout(5, TimeUnit.SECONDS).build()
 
     fun checkAll() = channelFlow {
@@ -75,30 +80,46 @@ class SourceInspector @Inject constructor(
             MusicSite.JAMENDO -> jamendo.search(query)
         }
         val sample = if (site == MusicSite.BILI) BiliCatalog.songs.first().track else result.getOrNull()?.firstOrNull()
-        val audio = try {
-            sample != null && checkSample(site, sample)
-        } catch (_: IOException) {
-            false
-        }
+        val audio = sample != null && inspect(sample) == AudioStatus.RESPONDED
         return SourceCheck(site, result is Outcome.Success, sample, audio, !result.getOrNull().isNullOrEmpty())
     }
 
-    private fun checkSample(site: MusicSite, track: Track): Boolean = when (site) {
-        MusicSite.BILI -> checkBili()
-        MusicSite.NETEASE -> NeteaseRef.restore(track.id, track.streamUrl)?.let { cloudAudio.resolve(it) } != null
-        else -> probe(Request.Builder().url(track.streamUrl), false)
+    override suspend fun inspect(track: Track): AudioStatus = try {
+        withTimeoutOrNull(18_000L) {
+            val ok = runInterruptible(io) { checkSample(track) }
+            if (ok) AudioStatus.RESPONDED else AudioStatus.UNAVAILABLE
+        } ?: AudioStatus.FAILED
+    } catch (cancel: CancellationException) {
+        throw cancel
+    } catch (_: FileNotFoundException) {
+        AudioStatus.UNAVAILABLE
+    } catch (_: IOException) {
+        AudioStatus.FAILED
+    } catch (_: IllegalArgumentException) {
+        AudioStatus.UNAVAILABLE
     }
 
-    private fun checkBili(): Boolean {
-        val ref = BiliCatalog.songs.first().ref
+    private fun checkSample(track: Track): Boolean = when {
+        track.isLocal -> false
+        track.isBiliAudio -> BiliAudioRef.restore(track.id, track.streamUrl)?.let { checkBili(it) } == true
+        track.isNetease -> NeteaseRef.restore(track.id, track.streamUrl)?.let { cloudAudio.resolve(it) } != null
+        track.id.startsWith(JamendoCatalog.PREFIX) && track.streamUrl.jamendoUrl() != null ->
+            probe(Request.Builder().url(track.streamUrl), false)
+        track.id.matches(Regex("[a-zA-Z0-9_-]+")) && track.streamUrl == "${AudiusApi.BASE_URL}tracks/${track.id}/stream" ->
+            probe(Request.Builder().url(track.streamUrl), false)
+        else -> false
+    }
+
+    private fun checkBili(ref: BiliAudioRef): Boolean {
         val stream = biliAudio.resolve(ref)
         val request = Request.Builder().header("Referer", ref.page)
         return try {
             probe(request.url(stream.primary), true)
-        } catch (_: ServerUnavailable) {
-            probe(request.url(stream.backup ?: return false), true)
+        } catch (error: ServerUnavailable) {
+            probe(request.url(stream.backup ?: throw error), true)
         } catch (error: IOException) {
-            error.isConnectionFailure() && probe(request.url(stream.backup ?: return false), true)
+            if (!error.isConnectionFailure() || stream.backup == null) throw error
+            probe(request.url(stream.backup), true)
         }
     }
 

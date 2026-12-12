@@ -8,7 +8,9 @@ import com.example.freemusic.data.repository.JamendoCatalog
 import com.example.freemusic.data.repository.MusicCatalog
 import com.example.freemusic.data.repository.NeteaseCatalog
 import com.example.freemusic.data.repository.RoomLibraryRepository
+import com.example.freemusic.data.repository.SourceInspector
 import com.example.freemusic.data.repository.WorkManagerDownloadRepository
+import com.example.freemusic.domain.repository.AudioInspector
 import com.example.freemusic.domain.repository.DownloadRepository
 import com.example.freemusic.domain.repository.LibraryRepository
 import com.example.freemusic.domain.repository.LocalMusicSource
@@ -49,6 +51,9 @@ object RepositoryModule {
 @Module
 @InstallIn(SingletonComponent::class)
 object CatalogModule {
+    @Provides
+    fun provideInspector(inspector: SourceInspector): AudioInspector = inspector
+
     @Provides
     @Singleton
     fun provideMusicRepository(

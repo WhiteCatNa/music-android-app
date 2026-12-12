@@ -71,6 +71,15 @@
 
     <!-- 搜索 -->
     <string name="search_title">搜索</string>
+    <string name="audio_check">检测音轨</string>
+    <string name="check_progress">正在检测 %1$d / %2$d</string>
+    <string name="check_summary">%1$d / %2$d 首音频已响应</string>
+    <string name="check_note">仅读取音频开头，整曲以实际播放为准。选歌后只排入本组已响应的歌曲。</string>
+    <string name="check_previous">上一组</string>
+    <string name="check_next">检测下一组</string>
+    <string name="check_range">%1$d–%2$d / %3$d</string>
+    <string name="check_missing">未取到音频</string>
+    <string name="check_error">连接失败</string>
     <string name="error_rate_limit">在线搜索次数已达上限，请稍后再试</string>
     <string name="search_subtitle">输入歌曲、艺人或专辑，也可以切换到本地曲库。</string>
     <string name="search_placeholder">歌曲、艺人或专辑</string>
@@ -79,7 +88,7 @@
     <string name="search_source_netease">网易云</string>
     <string name="search_artists">按歌手搜</string>
     <string name="netease_hint">搜索网易云音乐</string>
-    <string name="netease_note">只列出可免费听的候选曲目，播放时核对整曲时长</string>
+    <string name="netease_note">输入歌名、歌手，或粘贴网易云单曲、公开歌单的完整链接。仅展示免费候选，播放时再核对时长。</string>
     <string name="netease_unavailable">未找到可用的网易云完整音轨，可换一个版本</string>
     <string name="search_source_bili">B 站</string>
     <string name="bili_online">B 站在线 · 纯音频</string>

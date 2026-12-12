@@ -1,5 +1,6 @@
 package com.example.freemusic.domain.usecase
 
+import com.example.freemusic.domain.model.NeteaseLink
 import com.example.freemusic.domain.model.Outcome
 import com.example.freemusic.domain.model.SearchSource
 import com.example.freemusic.domain.model.SearchState
@@ -62,8 +63,9 @@ constructor(
     fun results(query: String, source: SearchSource, localEnabled: Boolean): Flow<SearchState> = flow {
         coroutineScope {
             val trimmed = query.trim()
-            if (source == SearchSource.NETEASE || source == SearchSource.BILIBILI) {
-                emit(dedicated(trimmed, source))
+            val mode = if (source.aggregate && NeteaseLink.parse(trimmed) != null) SearchSource.NETEASE else source
+            if (mode == SearchSource.NETEASE || mode == SearchSource.BILIBILI) {
+                emit(dedicated(trimmed, mode))
                 return@coroutineScope
             }
             val remote = if (source == SearchSource.LOCAL) null else musicRepository.searchSources(trimmed).produceIn(this)

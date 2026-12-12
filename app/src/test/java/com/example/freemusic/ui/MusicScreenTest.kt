@@ -27,6 +27,7 @@ import androidx.core.view.drawToBitmap
 import com.example.freemusic.data.repository.MusicSite
 import com.example.freemusic.data.repository.SourceCheck
 import com.example.freemusic.domain.model.AppError
+import com.example.freemusic.domain.model.AudioStatus
 import com.example.freemusic.domain.model.BiliCatalog
 import com.example.freemusic.domain.model.PlayerState
 import com.example.freemusic.domain.model.Playlist
@@ -49,6 +50,7 @@ import com.example.freemusic.ui.player.LyricsState
 import com.example.freemusic.ui.player.MiniPlayer
 import com.example.freemusic.ui.player.PlayerScreen
 import com.example.freemusic.ui.player.QueueContent
+import com.example.freemusic.ui.search.AudioCheckScreen
 import com.example.freemusic.ui.search.BiliSearchState
 import com.example.freemusic.ui.search.SearchScreen
 import com.example.freemusic.ui.search.SearchUiState
@@ -64,10 +66,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
 
-@RunWith(RobolectricTestRunner::class)
-@Config(application = Application::class, sdk = [33], qualifiers = "zh-rCN-w393dp-h852dp-xhdpi")
-@GraphicsMode(GraphicsMode.Mode.NATIVE)
-class MusicScreenTest {
+abstract class MusicScreenFixture {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
     @Before
@@ -75,10 +74,34 @@ class MusicScreenTest {
         compose.runOnUiThread { compose.activity.actionBar?.hide() }
     }
 
-    private val tracks = listOf("夜航星", "流星雨", "日落以后", "夏日来信", "City Lights", "漫长的告别").mapIndexed { index, title ->
+    protected val tracks = listOf("夜航星", "流星雨", "日落以后", "夏日来信", "City Lights", "漫长的告别").mapIndexed { index, title ->
         val artist = listOf("星野乐团", "City Pulse", "林川", "白舟", "Ocean Blue", "小岛")
         onlineTrack(index.toString(), title, artist[index], "月光电台").copy(artworkUrl = "")
     }
+
+    @Composable
+    protected fun WithNavigation(tab: Destination, player: PlayerState? = null, content: @Composable () -> Unit) {
+        Scaffold(
+            bottomBar = {
+                Column {
+                    if (player != null) MiniPlayer(player, {}, {}, {}, {}, {}, {})
+                    if (tab != Destination.PLAYER) AppNavigationBar(tab) {}
+                }
+            },
+        ) { insets -> Surface(Modifier.fillMaxSize().padding(insets), content = content) }
+    }
+
+    protected fun capture(name: String) {
+        val image = compose.runOnIdle { compose.activity.window.decorView.drawToBitmap() }
+        val dir = File("build/reports/screens").apply { mkdirs() }
+        File(dir, "$name.png").outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+}
+
+@RunWith(RobolectricTestRunner::class)
+@Config(application = Application::class, sdk = [33], qualifiers = "zh-rCN-w393dp-h852dp-xhdpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class MusicScreenTest : MusicScreenFixture() {
     private val lists = listOf(Playlist(3, "夜间循环", 2, 0), Playlist(6, "在路上", 1, 1))
 
     @Test
@@ -171,7 +194,15 @@ class MusicScreenTest {
 
     @Test
     fun customSearchResultsCanPlayRetryAndLoadMore() {
-        val rows = tracks.take(4).map { it.copy(artist = "UP 主 · 星野乐团", title = "星野乐团《" + it.title + "》") }
+        val rows = tracks.take(4).mapIndexed { i, item ->
+            val ref = com.example.freemusic.domain.model.BiliAudioRef("BV1abcDE123$i", 123, 180)
+            item.copy(
+                id = ref.id,
+                streamUrl = ref.searchUri,
+                artist = "UP 主 · 星野乐团",
+                title = "星野乐团《" + item.title + "》",
+            )
+        }
         val query = "星野乐团"
         val state = mutableStateOf(SearchUiState(query = query, source = SearchSource.BILIBILI))
         val page = mutableStateOf(BiliSearchState(query, rows, hasMore = true))
@@ -181,6 +212,7 @@ class MusicScreenTest {
             FreeMusicTheme {
                 WithNavigation(Destination.SEARCH) {
                     SearchScreen(
+                        inspect = { AudioStatus.UNAVAILABLE },
                         state = state.value, searchState = SearchState.Idle, bili = page.value,
                         downloadStates = emptyMap(), favorites = emptySet(), recommendations = emptyList(),
                         onFavorite = {}, onAdd = {}, onQueryChange = {}, onBiliPage = { clicks++ },
@@ -192,6 +224,7 @@ class MusicScreenTest {
             }
         }
         compose.onNodeWithText("B 站在线 · 纯音频").assertIsDisplayed()
+        compose.onNodeWithTag("inspect-results").assertIsDisplayed()
         capture("bili-search")
         compose.onNodeWithText(rows.first().title).performClick()
         assertEquals(rows, selected)
@@ -218,6 +251,7 @@ class MusicScreenTest {
             FreeMusicTheme {
                 WithNavigation(Destination.SEARCH) {
                     SearchScreen(
+                        inspect = { AudioStatus.UNAVAILABLE },
                         state = state.value,
                         searchState = SearchState.Error(AppError.Timeout, state.value.query),
                         downloadStates = emptyMap(), favorites = emptySet(), recommendations = emptyList(),
@@ -306,6 +340,7 @@ class MusicScreenTest {
             FreeMusicTheme {
                 WithNavigation(Destination.SEARCH) {
                     SearchScreen(
+                        inspect = { AudioStatus.UNAVAILABLE },
                         state = SearchUiState(query = "星野"),
                         searchState = SearchState.Results(listOf(tracks.first())),
                         downloadStates = emptyMap(), favorites = emptySet(), recommendations = emptyList(),
@@ -335,6 +370,7 @@ class MusicScreenTest {
             FreeMusicTheme(themeMode = ThemeMode.DARK) {
                 WithNavigation(Destination.SEARCH) {
                     SearchScreen(
+                        inspect = { AudioStatus.UNAVAILABLE },
                         state = SearchUiState(query = "Live"),
                         searchState = SearchState.Results(matches),
                         downloadStates = emptyMap(), favorites = setOf("1"), recommendations = emptyList(),
@@ -573,60 +609,6 @@ class MusicScreenTest {
     }
 
     @Test
-    fun sourceDiagnosticsShowsSampleResultsAndOnlyPlaysOnDemand() {
-        var inspected = false
-        var sample: Track? = null
-        val results = MusicSite.entries.associateWith { site ->
-            SourceCheck(site, site != MusicSite.AUDIUS, tracks[site.ordinal], site == MusicSite.NETEASE)
-        }
-        compose.setContent {
-            FreeMusicTheme {
-                Surface(Modifier.fillMaxSize()) {
-                    SettingsScreen(
-                        AppSettings(), false, {}, {}, {}, {},
-                        checks = results, onInspect = { inspected = true }, onPlaySample = { sample = it },
-                    )
-                }
-            }
-        }
-        compose.onNodeWithTag("settings-list").performScrollToKey("source-diagnostic")
-        compose.onNodeWithText("搜索正常 · 音频已响应").assertIsDisplayed()
-        capture("sources")
-        assertEquals(null, sample)
-        compose.onNodeWithText("播放").performClick()
-        assertEquals(tracks[1], sample)
-        compose.onNodeWithTag("inspect-sources").performClick()
-        assertEquals(true, inspected)
-    }
-
-    @Test
-    fun artistShortcutsAndDedicatedCloudTabLocateSongs() {
-        val cloud = tracks.mapIndexed { i, item ->
-            item.copy(id = "netease-${i + 1}", streamUrl = "cloudmusic://song/${i + 1}/180000", downloadAllowed = false)
-        }
-        val state = mutableStateOf(SearchUiState(source = SearchSource.NETEASE))
-        compose.setContent {
-            FreeMusicTheme {
-                WithNavigation(Destination.SEARCH) {
-                    SearchScreen(
-                        state = state.value,
-                        searchState = if (state.value.query.isBlank()) SearchState.Idle else SearchState.Results(cloud),
-                        downloadStates = emptyMap(), favorites = emptySet(), recommendations = emptyList(),
-                        onFavorite = {}, onAdd = {}, onQueryChange = { state.value = state.value.copy(query = it) },
-                        onClearQuery = {}, onSourceChange = {}, onRequestLocalPermission = {},
-                        onPlay = { _, _ -> }, onHistorySelected = {}, onClearHistory = {}, onLoadMore = {}, onRetry = {},
-                    )
-                }
-            }
-        }
-        compose.onNodeWithText("周杰伦").assertIsDisplayed()
-        capture("cloud-blank")
-        compose.onNodeWithText("周杰伦").performClick()
-        compose.onNodeWithText("夜航星").assertIsDisplayed()
-        compose.onNodeWithText("歌手精选 · 纯音频").assertDoesNotExist()
-    }
-
-    @Test
     fun playerShowsControlsAndCanJumpToLastOfFiveHundred() {
         var played = -1
         val queue = List(500) { tracks.first().copy(id = "id-$it", title = if (it == 0) "夜航星" else "曲目 $it") }
@@ -661,22 +643,141 @@ class MusicScreenTest {
         compose.onNodeWithText("曲目 499").performClick()
         assertEquals(499, played)
     }
+}
 
-    @Composable
-    private fun WithNavigation(tab: Destination, player: PlayerState? = null, content: @Composable () -> Unit) {
-        Scaffold(
-            bottomBar = {
-                Column {
-                    if (player != null) MiniPlayer(player, {}, {}, {}, {}, {}, {})
-                    if (tab != Destination.PLAYER) AppNavigationBar(tab) {}
+@RunWith(RobolectricTestRunner::class)
+@Config(application = Application::class, sdk = [33], qualifiers = "zh-rCN-w393dp-h852dp-xhdpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class SourceScreenTest : MusicScreenFixture() {
+    @Test
+    fun sourceDiagnosticsShowsSampleResultsAndOnlyPlaysOnDemand() {
+        var inspected = false
+        var sample: Track? = null
+        val results = MusicSite.entries.associateWith { site ->
+            SourceCheck(site, site != MusicSite.AUDIUS, tracks[site.ordinal], site == MusicSite.NETEASE)
+        }
+        compose.setContent {
+            FreeMusicTheme {
+                Surface(Modifier.fillMaxSize()) {
+                    SettingsScreen(
+                        AppSettings(), false, {}, {}, {}, {},
+                        checks = results, onInspect = { inspected = true }, onPlaySample = { sample = it },
+                    )
                 }
-            },
-        ) { insets -> Surface(Modifier.fillMaxSize().padding(insets), content = content) }
+            }
+        }
+        compose.onNodeWithTag("settings-list").performScrollToKey("source-diagnostic")
+        compose.onNodeWithText("搜索正常 · 音频已响应").assertIsDisplayed()
+        capture("sources")
+        assertEquals(null, sample)
+        compose.onNodeWithText("播放").performClick()
+        assertEquals(tracks[1], sample)
+        compose.onNodeWithTag("inspect-sources").performClick()
+        assertEquals(true, inspected)
     }
 
-    private fun capture(name: String) {
-        val image = compose.runOnIdle { compose.activity.window.decorView.drawToBitmap() }
-        val dir = File("build/reports/screens").apply { mkdirs() }
-        File(dir, "$name.png").outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    @Test
+    fun audioInspectionStartsOnDemandAndOnlyRespondingSongsEnterTheQueue() {
+        val cloud = tracks.mapIndexed { i, item ->
+            item.copy(id = "netease-${i + 1}", streamUrl = "cloudmusic://song/${i + 1}/180000", downloadAllowed = false)
+        }
+        val inspected = mutableListOf<Track>()
+        var played: Track? = null
+        var queue: List<Track>? = null
+        compose.setContent {
+            FreeMusicTheme {
+                WithNavigation(Destination.SEARCH) {
+                    SearchScreen(
+                        state = SearchUiState(query = "星野", source = SearchSource.NETEASE),
+                        searchState = SearchState.Results(cloud),
+                        downloadStates = emptyMap(), favorites = emptySet(), recommendations = emptyList(),
+                        onFavorite = {}, onAdd = {}, onQueryChange = {}, onClearQuery = {},
+                        onSourceChange = {}, onRequestLocalPermission = {},
+                        onPlay = { item, songs ->
+                            played = item
+                            queue = songs
+                        },
+                        onHistorySelected = {}, onClearHistory = {}, onLoadMore = {}, onRetry = {},
+                        inspect = { track ->
+                            inspected += track
+                            when (track) {
+                                cloud[0], cloud[2], cloud[5] -> AudioStatus.RESPONDED
+                                cloud[3] -> AudioStatus.FAILED
+                                else -> AudioStatus.UNAVAILABLE
+                            }
+                        },
+                    )
+                }
+            }
+        }
+        assertEquals(emptyList<Track>(), inspected)
+        compose.onNodeWithTag("inspect-results").performClick()
+        compose.onNodeWithText("3 / 6 首音频已响应").assertIsDisplayed()
+        compose.onNodeWithText("连接失败").assertIsDisplayed()
+        capture("audio-check")
+        assertEquals(cloud, inspected)
+        assertEquals(null, queue)
+        compose.onNodeWithTag("check-netease-3").performClick()
+        assertEquals(cloud[2], played)
+        assertEquals(listOf(cloud[0], cloud[2], cloud[5]), queue)
+        compose.onNodeWithTag("inspect-results").assertIsDisplayed()
+    }
+
+    @Test
+    fun artistShortcutsAndDedicatedCloudTabLocateSongs() {
+        val cloud = tracks.mapIndexed { i, item ->
+            item.copy(id = "netease-${i + 1}", streamUrl = "cloudmusic://song/${i + 1}/180000", downloadAllowed = false)
+        }
+        val state = mutableStateOf(SearchUiState(source = SearchSource.NETEASE))
+        compose.setContent {
+            FreeMusicTheme {
+                WithNavigation(Destination.SEARCH) {
+                    SearchScreen(
+                        inspect = { AudioStatus.UNAVAILABLE },
+                        state = state.value,
+                        searchState = if (state.value.query.isBlank()) SearchState.Idle else SearchState.Results(cloud),
+                        downloadStates = emptyMap(), favorites = emptySet(), recommendations = emptyList(),
+                        onFavorite = {}, onAdd = {}, onQueryChange = { state.value = state.value.copy(query = it) },
+                        onClearQuery = {}, onSourceChange = {}, onRequestLocalPermission = {},
+                        onPlay = { _, _ -> }, onHistorySelected = {}, onClearHistory = {}, onLoadMore = {}, onRetry = {},
+                    )
+                }
+            }
+        }
+        compose.onNodeWithText("周杰伦").assertIsDisplayed()
+        capture("cloud-blank")
+        compose.onNodeWithText("周杰伦").performClick()
+        compose.onNodeWithText("夜航星").assertIsDisplayed()
+        compose.onNodeWithText("歌手精选 · 纯音频").assertDoesNotExist()
+    }
+
+    @Test
+    fun groupingChecksOnlyTheRequestedSongsAndKeepsPriorResults() {
+        val inspected = mutableListOf<Track>()
+        val songs = BiliCatalog.tracks.take(8)
+        compose.setContent {
+            FreeMusicTheme {
+                AudioCheckScreen(
+                    candidates = songs,
+                    inspect = {
+                        inspected += it
+                        AudioStatus.RESPONDED
+                    },
+                    play = { _, _ -> },
+                    close = {},
+                )
+            }
+        }
+        compose.onNodeWithText("6 / 6 首音频已响应").assertIsDisplayed()
+        assertEquals(songs.take(6), inspected)
+        compose.onNodeWithText("检测下一组").performClick()
+        compose.onNodeWithText("2 / 2 首音频已响应").assertIsDisplayed()
+        assertEquals(songs, inspected)
+        compose.onNodeWithText("上一组").performClick()
+        compose.onNodeWithText("6 / 6 首音频已响应").assertIsDisplayed()
+        assertEquals(songs, inspected)
+        compose.onNodeWithText("重新检测").performClick()
+        compose.onNodeWithText("6 / 6 首音频已响应").assertIsDisplayed()
+        assertEquals(songs + songs.take(6), inspected)
     }
 }

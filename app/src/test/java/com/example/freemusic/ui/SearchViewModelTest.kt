@@ -37,6 +37,34 @@ import org.robolectric.annotation.Config
 @Config(application = Application::class, sdk = [33])
 class SearchViewModelTest {
     @Test
+    fun cloudShareOnlyReachesItsOwnCatalogAndKeepsNoTrackingId() = runTest {
+        val songs = mockk<MusicRepository>()
+        val store = mockk<SearchHistoryStore>(relaxed = true)
+        every { store.history } returns flowOf(emptyList())
+        coEvery { songs.searchNetease(any()) } returns Outcome.Success(emptyList())
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val saved = SavedStateHandle()
+        val vm = SearchViewModel(SearchTracksUseCase(songs, mockk()), store, saved, mockk())
+        try {
+            vm.searchState.launchIn(backgroundScope)
+            vm.biliState.launchIn(backgroundScope)
+            vm.onQueryChange("https://music.163.com/#/playlist?id=345&userid=987")
+            advanceTimeBy(800L)
+            vm.onResultPlayed()
+            runCurrent()
+            val clean = "https://music.163.com/playlist?id=345"
+            assertEquals(clean, saved.get<String>("search_query"))
+            coVerify(exactly = 1) { songs.searchNetease(clean) }
+            coVerify(exactly = 0) { songs.searchBili(any(), any()) }
+            coVerify { store.record(clean) }
+            verify(exactly = 0) { songs.searchSources(any()) }
+        } finally {
+            vm.viewModelScope.cancel()
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
     fun localStaysPrivateAndTypingDebouncesWhileSharedLinksKeepOnlyTheId() = runTest {
         val songs = mockk<MusicRepository>()
         val store = mockk<SearchHistoryStore>(relaxed = true)
@@ -44,7 +72,7 @@ class SearchViewModelTest {
         coEvery { songs.searchBili(any(), any()) } returns Outcome.Success(BiliPage(emptyList(), false))
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val saved = SavedStateHandle()
-        val vm = SearchViewModel(SearchTracksUseCase(songs, mockk()), store, saved)
+        val vm = SearchViewModel(SearchTracksUseCase(songs, mockk()), store, saved, mockk())
         try {
             vm.uiState.launchIn(backgroundScope)
             vm.searchState.launchIn(backgroundScope)

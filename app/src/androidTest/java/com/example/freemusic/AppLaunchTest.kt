@@ -299,6 +299,21 @@ class AppLaunchTest {
     }
 
     @Test
+    fun sharedSongCanBeCheckedInPlaceAndClosedWithoutChangingPlayback() {
+        composeRule.onNodeWithText("搜索").performClick()
+        composeRule.onNodeWithTag("search-input").performTextInput("https://music.163.com/#/song?id=123&userid=88")
+        composeRule.waitUntil(timeoutMillis = WAIT_TIMEOUT_MS) {
+            composeRule.onAllNodesWithText("Ocean Song").fetchSemanticsNodes().isNotEmpty()
+        }
+        val queue = player.state.value.queue
+        composeRule.onNodeWithTag("inspect-results").performClick()
+        composeRule.onNodeWithText("1 / 1 首音频已响应").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("返回").performClick()
+        composeRule.onNodeWithText("Ocean Song").assertIsDisplayed()
+        assertEquals(queue, player.state.value.queue)
+    }
+
+    @Test
     fun localSearchExplainsAudioPermission() {
         composeRule.onNodeWithText("搜索").performClick()
         composeRule.onNodeWithText("本地").performClick()

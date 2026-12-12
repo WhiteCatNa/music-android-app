@@ -11,6 +11,7 @@ import com.example.freemusic.data.repository.NeteaseCatalog
 import com.example.freemusic.data.repository.SourceInspector
 import com.example.freemusic.data.repository.audioHeader
 import com.example.freemusic.domain.model.AppError
+import com.example.freemusic.domain.model.AudioStatus
 import com.example.freemusic.domain.model.BiliCatalog
 import com.example.freemusic.domain.model.NeteaseRef
 import com.example.freemusic.domain.model.Outcome
@@ -72,6 +73,28 @@ class SourceInspectorTest {
         assertNull(results.getValue(MusicSite.JAMENDO).sample)
         assertFalse(results.getValue(MusicSite.AUDIUS).responded)
         assertFalse(audioHeader("<html>access denied</html>".toByteArray(), false))
+    }
+
+    @Test
+    fun selectedSongUsesItsOwnAudioWithBoundedReadsAndRejectsUnknownUrls() = runBlocking {
+        val song = BiliCatalog.songs[5]
+        val streams = mockk<BiliAudioApi>()
+        every { streams.resolve(song.ref) } returns BiliAudioStream("https://test.bilivideo.com/audio.m4s", null)
+        val requests = CopyOnWriteArrayList<okhttp3.Request>()
+        val http = OkHttpClient.Builder().addInterceptor {
+            requests += it.request()
+            Response.Builder().code(206).message("OK").protocol(Protocol.HTTP_1_1).request(it.request())
+                .body("0000ftypiso6".toResponseBody()).build()
+        }.build()
+        val inspector = SourceInspector(mockk(), streams, mockk(), mockk(), mockk(), mockk(), http, Dispatchers.IO)
+        assertEquals(AudioStatus.RESPONDED, inspector.inspect(song.track))
+        assertEquals("bytes=0-1023", requests.single().header("Range"))
+        assertEquals(song.ref.page, requests.single().header("Referer"))
+        assertEquals(AudioStatus.UNAVAILABLE, inspector.inspect(localTrack("private")))
+        val forged = onlineTrack("jamendo-test").copy(streamUrl = "https://mp3d.jamendo.com.invalid/track")
+        assertEquals(AudioStatus.UNAVAILABLE, inspector.inspect(forged))
+        assertEquals(AudioStatus.UNAVAILABLE, inspector.inspect(song.track.copy(streamUrl = "biliaudio://search/bad")))
+        assertEquals(1, requests.size)
     }
 
     @Test

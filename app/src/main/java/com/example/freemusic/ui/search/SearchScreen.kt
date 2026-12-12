@@ -21,7 +21,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -33,9 +35,11 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.freemusic.R
+import com.example.freemusic.domain.model.AudioStatus
 import com.example.freemusic.domain.model.BiliAudioRef
 import com.example.freemusic.domain.model.BiliCatalog
 import com.example.freemusic.domain.model.DownloadState
+import com.example.freemusic.domain.model.NeteaseLink
 import com.example.freemusic.domain.model.SearchSource
 import com.example.freemusic.domain.model.SearchState
 import com.example.freemusic.domain.model.Track
@@ -49,6 +53,11 @@ import com.example.freemusic.ui.components.SearchField
 import com.example.freemusic.ui.components.TrackRow
 import com.example.freemusic.ui.theme.LocalAppPalette
 import com.example.freemusic.ui.toMessageRes
+
+private fun SearchUiState.picks(): List<Track> {
+    if (!source.includesBili || NeteaseLink.parse(query) != null) return emptyList()
+    return BiliCatalog.matches(query).map { it.track }
+}
 
 @Composable
 fun SearchScreen(
@@ -68,6 +77,7 @@ fun SearchScreen(
     onClearHistory: () -> Unit,
     onLoadMore: () -> Unit,
     onRetry: () -> Unit,
+    inspect: suspend (Track) -> AudioStatus,
     modifier: Modifier = Modifier,
     requestFocus: Boolean = false,
     onFocusHandled: () -> Unit = {},
@@ -79,9 +89,7 @@ fun SearchScreen(
 ) {
     val palette = LocalAppPalette.current
 
-    val biliTracks = remember(state.query, state.source) {
-        if (state.source.includesBili) BiliCatalog.matches(state.query).map { it.track } else emptyList()
-    }
+    val biliTracks = remember(state.query, state.source) { state.picks() }
     val query = state.query.trim()
     val dedicated = state.source == SearchSource.BILIBILI
     val onlyBili = state.source.onlyBili(query)
@@ -89,19 +97,24 @@ fun SearchScreen(
     val available = biliTracks.isNotEmpty() || !remote?.tracks.isNullOrEmpty()
     val showStatus = !available && remote?.hasMore != true
     val list = rememberLazyListState()
+    val candidates = remember(query, state.source, biliTracks, remote, searchState) {
+        state.checkCandidates(biliTracks, remote, searchState)
+    }
+    var selection by remember(query, state.source) { mutableStateOf(emptyList<Track>()) }
+    if (selection.isNotEmpty()) {
+        AudioCheckScreen(selection, inspect, onPlay, { selection = emptyList() }, modifier)
+        return
+    }
     LaunchedEffect(requestFocus, state.source, query) { list.scrollToItem(0) }
     ResponsiveLazyColumn(
         listState = list,
-        gradient =
-        Brush.verticalGradient(
-            listOf(palette.backgroundGlow, MaterialTheme.colorScheme.background),
-        ),
+        gradient = Brush.verticalGradient(listOf(palette.backgroundGlow, MaterialTheme.colorScheme.background)),
         modifier = modifier,
         contentPadding = PaddingValues(top = 14.dp, bottom = 18.dp),
         verticalArrangement = Arrangement.spacedBy(7.dp),
     ) {
         item("search-heading") {
-            Text(stringResource(R.string.search_title), style = MaterialTheme.typography.headlineLarge)
+            SearchTitle(candidates) { selection = it }
         }
         item("search-field") {
             MusicSearchField(state.query, onQueryChange, onClearQuery, requestFocus, onFocusHandled, dedicated)
@@ -244,7 +257,7 @@ fun SearchScreen(
 }
 
 private fun BiliSearchState.visibleFor(text: String, source: SearchSource) =
-    takeIf { source.includesBili && text.isNotBlank() && query == text }
+    takeIf { source.includesBili && text.isNotBlank() && query == text && (!source.aggregate || NeteaseLink.parse(text) == null) }
 
 private fun searchHeading(query: String, hasBiliTracks: Boolean) = when {
     query.isBlank() -> R.string.search_device_tracks

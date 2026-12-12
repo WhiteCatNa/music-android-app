@@ -264,6 +264,7 @@ fun FreeMusicApp(
                     val bili by searchViewModel.biliState.collectAsStateWithLifecycle()
 
                     SearchScreen(
+                        inspect = searchViewModel.audioInspector::inspect,
                         state = state,
                         searchState = searchState,
                         bili = bili,

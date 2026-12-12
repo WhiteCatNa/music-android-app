@@ -19,7 +19,11 @@ data class BiliAudioRef(val bvid: String, val publisherId: Long, val seconds: In
         // 仅提取编号。粘贴的地址及附带参数绝不会被访问或交给播放器。
         fun extractId(query: String): String? = videoPage.matchEntire(query.trim())?.groupValues?.get(1)
 
-        fun looksLikeLink(text: String) = text.contains("://") || text.contains("b23.tv/", true) || text.contains("bilibili.com/", true)
+        fun looksLikeLink(text: String) = text.contains("://") ||
+            text.contains("b23.tv/", true) ||
+            text.contains("bilibili.com/", true) ||
+            text.contains("music.163.com/", true) ||
+            text.contains("163cn.tv/", true)
 
         fun restore(id: String?, uri: String): BiliAudioRef? {
             val known = BiliCatalog.byId[id]

@@ -4,8 +4,10 @@ import com.example.freemusic.data.SampleMusicRepository
 import com.example.freemusic.data.remote.searchPage
 import com.example.freemusic.data.repository.eligibleSongs
 import com.example.freemusic.di.CatalogModule
+import com.example.freemusic.domain.model.AudioStatus
 import com.example.freemusic.domain.model.BiliPage
 import com.example.freemusic.domain.model.Outcome
+import com.example.freemusic.domain.repository.AudioInspector
 import com.example.freemusic.domain.repository.MusicRepository
 import dagger.Module
 import dagger.Provides
@@ -21,10 +23,22 @@ import javax.inject.Singleton
 )
 object TestCatalogModule {
     @Provides
+    fun provideInspector(): AudioInspector = AudioInspector { track ->
+        if (track.id == "netease-123") AudioStatus.RESPONDED else AudioStatus.UNAVAILABLE
+    }
+
+    @Provides
     @Singleton
     fun provideMusicRepository(): MusicRepository = object : MusicRepository by SampleMusicRepository() {
-        override suspend fun searchNetease(query: String) =
-            Outcome.Success(if (query == "Ocean") JSONObject(CLOUD_DETAILS).eligibleSongs() else emptyList())
+        override suspend fun searchNetease(query: String) = Outcome.Success(
+            if (query == "Ocean" ||
+                query == "https://music.163.com/song?id=123"
+            ) {
+                JSONObject(CLOUD_DETAILS).eligibleSongs()
+            } else {
+                emptyList()
+            },
+        )
 
         override suspend fun searchBili(query: String, page: Int): Outcome<BiliPage> =
             Outcome.Success(if (query == "Ocean" && page == 1) searchFixture() else BiliPage(emptyList(), false))

@@ -10,6 +10,7 @@ import com.example.freemusic.domain.model.BiliAudioRef
 import com.example.freemusic.domain.model.BiliCatalog
 import com.example.freemusic.domain.model.BiliPage
 import com.example.freemusic.domain.model.Outcome
+import com.example.freemusic.domain.model.preferRecordings
 import kotlinx.coroutines.CoroutineDispatcher
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -34,7 +35,10 @@ class BiliSearch @Inject constructor(
                 }
             }
             bvid != null || BiliAudioRef.looksLikeLink(text) || text.length > 120 -> BiliPage(emptyList(), false)
-            else -> session.search(BiliCatalog.lookup(text), page).searchPage(page)
+            else -> {
+                val hits = session.search(BiliCatalog.lookup(text), page).searchPage(page)
+                hits.copy(tracks = hits.tracks.preferRecordings(text))
+            }
         }
     }
 }
