@@ -5,11 +5,13 @@ import com.example.freemusic.data.remote.readMetadata
 import com.example.freemusic.di.IoDispatcher
 import com.example.freemusic.domain.model.BiliAudioRef
 import com.example.freemusic.domain.model.BiliCatalog
+import com.example.freemusic.domain.model.CloudPage
 import com.example.freemusic.domain.model.NeteaseLink
 import com.example.freemusic.domain.model.NeteaseRef
 import com.example.freemusic.domain.model.Outcome
 import com.example.freemusic.domain.model.Track
 import com.example.freemusic.domain.model.getOrNull
+import com.example.freemusic.domain.model.map
 import com.example.freemusic.domain.model.preferRecordings
 import kotlinx.coroutines.CoroutineDispatcher
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -19,47 +21,65 @@ import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
 
+private const val SEARCH_SIZE = 30
+private const val PLAYLIST_SIZE = 50
+private const val MAX_TRACKS = 300
+
 @Singleton
 class NeteaseCatalog @Inject constructor(private val api: NeteaseApi, @IoDispatcher private val io: CoroutineDispatcher) {
-    suspend fun search(query: String): Outcome<List<Track>> = catalogRequest(io) {
+    suspend fun search(query: String): Outcome<List<Track>> = page(query, 1).map { it.tracks }
+
+    suspend fun page(query: String, page: Int): Outcome<CloudPage> = catalogRequest(io) {
         val text = query.trim()
         val link = NeteaseLink.parse(text)
-        if (link != null) {
-            return@catalogRequest if (link.playlist) {
-                playlist(link.number, 50)
-            } else {
-                api.details("[${link.number}]").readMetadata().eligibleSongs().filter { it.id == "netease-${link.number}" }.take(1)
+        val empty = CloudPage(emptyList())
+        when {
+            page !in 1..(MAX_TRACKS / SEARCH_SIZE) -> empty
+            link?.playlist == true && page <= MAX_TRACKS / PLAYLIST_SIZE -> playlist(link.number, PLAYLIST_SIZE * page)
+            link?.playlist == true -> empty
+            link != null && page == 1 -> {
+                val songs = api.details("[${link.number}]").readMetadata().eligibleSongs()
+                CloudPage(songs.filter { it.id == "netease-${link.number}" }.take(1))
             }
+            link != null || text.length !in 1..100 || BiliAudioRef.looksLikeLink(text) || BiliAudioRef.extractId(text) != null -> empty
+            else -> keyword(text, (page - 1) * SEARCH_SIZE)
         }
-        if (text.length !in 1..100 ||
-            BiliAudioRef.looksLikeLink(text) ||
-            BiliAudioRef.extractId(text) != null
-        ) {
-            return@catalogRequest emptyList()
-        }
-        val root = api.search(BiliCatalog.lookup(text)).readMetadata().checked()
+    }
+
+    private suspend fun keyword(text: String, offset: Int): CloudPage {
+        val root = api.search(BiliCatalog.lookup(text), offset, SEARCH_SIZE).readMetadata().checked()
         val data = root.optJSONObject("result") ?: throw IOException("Missing result")
-        if (data.optInt("songCount", -1) == 0) return@catalogRequest emptyList()
+        val count = data.optInt("songCount", -1)
+        if (count == 0) return CloudPage(emptyList())
         val songs = data.optJSONArray("songs") ?: throw IOException("Missing songs")
-        val ids = songs.objects().filter { it.permitsStream(requireFee = false) }.map { it.optLong("id") }
-            .filter { it > 0 }.distinct().take(30)
-        if (ids.isEmpty()) return@catalogRequest emptyList()
+        // 在过滤之前计算下一页。即使一页全是受限歌曲，访客仍然可以继续找后面的公开录音。
+        val next = offset + SEARCH_SIZE
+        val more = next < MAX_TRACKS &&
+            songs.length() > 0 &&
+            if (count >= 0) count > next else data.optBoolean("hasMore", songs.length() >= SEARCH_SIZE)
+        val ids = songs.objects().take(SEARCH_SIZE).filter { it.permitsStream(requireFee = false) }.map { it.optLong("id") }
+            .filter { it > 0 }.distinct()
+        if (ids.isEmpty()) return CloudPage(emptyList(), more)
         val details = api.details(ids.joinToString(",", "[", "]")).readMetadata().eligibleSongs().associateBy { it.id }
-        ids.mapNotNull { details["netease-$it"] }.preferRecordings(text)
+        return CloudPage(ids.mapNotNull { details["netease-$it"] }.preferRecordings(text), more)
     }
 
     suspend fun featured(): Outcome<List<Track>> = catalogRequest(io) {
-        playlist(3778678L, 30).take(20)
+        playlist(3778678L, 30).tracks.take(20)
     }
 
-    private suspend fun playlist(number: Long, limit: Int): List<Track> {
+    // 公开歌单接口返回从头开始的 n 首。每次用最新快照替换旧列表，避免改序和权限变化造成重复或残留。
+    private suspend fun playlist(number: Long, limit: Int): CloudPage {
         val root = api.playlist(number, limit).readMetadata().checked()
         val chart = root.optJSONObject("result") ?: root.optJSONObject("playlist")
         if (chart == null || chart.optLong("id") != number || chart.optInt("privacy", -1) != 0) {
             throw IOException("Expected a public playlist")
         }
         val songs = chart.optJSONArray("tracks") ?: throw IOException("Missing tracks")
-        return root.eligibleTracks(songs).distinctBy { it.id }.take(limit)
+        val total = chart.optInt("trackCount", -1)
+        val more = limit < MAX_TRACKS && songs.length() >= limit && (total < 0 || total > limit)
+        val title = chart.optString("name", "").trim().take(80).takeIf { it.isNotEmpty() }
+        return CloudPage(root.eligibleTracks(songs, limit).distinctBy { it.id }, more, title)
     }
 
     suspend fun getTrack(id: String): Track? {
@@ -99,9 +119,9 @@ internal fun JSONObject.eligibleSongs(): List<Track> {
     return eligibleTracks(songs)
 }
 
-private fun JSONObject.eligibleTracks(songs: JSONArray): List<Track> {
+private fun JSONObject.eligibleTracks(songs: JSONArray, limit: Int = songs.length()): List<Track> {
     val rights = optJSONArray("privileges")?.objects()?.associateBy { it.optLong("id") }
-    return songs.objects().mapNotNull { song ->
+    return songs.objects().take(limit).mapNotNull { song ->
         val id = song.optLong("id")
         val access = rights?.get(id)
         if (access?.allowsPlayback() == false || !song.permitsStream(true)) null else song.track()

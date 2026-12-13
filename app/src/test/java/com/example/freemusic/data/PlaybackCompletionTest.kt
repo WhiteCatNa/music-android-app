@@ -72,6 +72,21 @@ class PlaybackCompletionTest {
     }
 
     @Test
+    fun timerAtNaturalBoundaryCountsButTimedPauseBeforeTheEndDoesNot() {
+        update(first, 0)
+        time = 40_000
+        listener.onPlayWhenReadyChanged(false, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
+        update(first, time, play = false)
+        assertEquals(emptyList<String>(), finished)
+        update(first, time)
+        time += 60_000
+        listener.onPlayWhenReadyChanged(false, Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM)
+        update(first, 100_000, play = false)
+        listener.onPositionDiscontinuity(at(first, 100_000), at(next, 0), Player.DISCONTINUITY_REASON_AUTO_TRANSITION)
+        assertEquals(listOf("1"), finished)
+    }
+
+    @Test
     fun earlyEndTimeSpentBufferingAndLocalFilesDoNotCount() {
         update(first, 0)
         time = 20_000

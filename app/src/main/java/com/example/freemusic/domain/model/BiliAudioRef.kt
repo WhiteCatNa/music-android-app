@@ -46,4 +46,11 @@ data class BiliAudioRef(val bvid: String, override val publisherId: Long, overri
     }
 }
 
-data class BiliPage(val tracks: List<Track>, val hasMore: Boolean, val collection: String? = null)
+data class BiliPlaylist(val link: BiliLink.Collection, val name: String, val count: Int)
+
+data class BiliPage(
+    val tracks: List<Track>,
+    val hasMore: Boolean,
+    val collection: String? = null,
+    val lists: List<BiliPlaylist> = emptyList(),
+)

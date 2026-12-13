@@ -11,8 +11,10 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performTextInput
 import androidx.core.net.toUri
+import androidx.datastore.preferences.preferencesDataStoreFile
 import androidx.lifecycle.Lifecycle
 import androidx.room.Room
 import androidx.test.platform.app.InstrumentationRegistry
@@ -23,10 +25,16 @@ import com.example.freemusic.data.local.toEntity
 import com.example.freemusic.data.repository.RoomLibraryRepository
 import com.example.freemusic.di.ApplicationScope
 import com.example.freemusic.domain.model.DownloadStatus
+import com.example.freemusic.domain.model.SearchBookmark
+import com.example.freemusic.domain.model.SearchSource
 import com.example.freemusic.domain.model.Track
 import com.example.freemusic.domain.model.TrackSource
 import com.example.freemusic.player.PlaybackService
+import com.example.freemusic.player.PlaybackStore
+import com.example.freemusic.player.PlaybackTimer
 import com.example.freemusic.player.PlayerConnection
+import com.example.freemusic.player.SleepPlan
+import com.example.freemusic.settings.SearchHistoryStore
 import com.example.freemusic.settings.SettingsRepository
 import com.example.freemusic.settings.ThemeMode
 import dagger.hilt.android.testing.HiltAndroidRule
@@ -39,7 +47,10 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -80,9 +91,15 @@ class AppLaunchTest {
 
     @Inject lateinit var player: PlayerConnection
 
+    @Inject lateinit var savedPlayback: PlaybackStore
+
+    @Inject lateinit var timer: PlaybackTimer
+
     @Inject lateinit var database: FreeMusicDatabase
 
     @Inject lateinit var settings: SettingsRepository
+
+    @Inject lateinit var searches: SearchHistoryStore
 
     @Before
     fun setUp() = hiltRule.inject()
@@ -298,6 +315,49 @@ class AppLaunchTest {
         Unit
     }
 
+    @Test
+    fun afterTrackTimerStopsBackgroundPlaybackBeforeTheNextSongAndCanResume() = runBlocking {
+        val file = File.createTempFile("sleep", ".wav", composeRule.activity.cacheDir)
+        writeSilence(file, seconds = 24)
+        val first = requireNotNull(SampleMusicRepository().getTrack("mozart-violin-3")).copy(
+            id = file.name,
+            streamUrl = file.toUri().toString(),
+            source = TrackSource.LOCAL,
+            artworkUrl = "",
+            durationMs = 24_000,
+        )
+        val second = first.copy(id = "second-${file.name}", title = "下一首")
+        val queue = listOf(first, second)
+        val scenario = composeRule.activityRule.scenario
+        try {
+            composeRule.runOnIdle { player.play(first, queue) }
+            withTimeout(30_000L) { player.state.first { it.isPlaying && it.currentTrack == first && it.positionMs > 0 } }
+            composeRule.runOnUiThread {
+                assertEquals(true, timer.start(20))
+                assertEquals(true, timer.afterTrack(first.id))
+                player.seekTo(16_000L)
+            }
+            scenario.moveToState(Lifecycle.State.CREATED)
+            withTimeout(30_000L) {
+                timer.plan.first { it == SleepPlan.Off }
+                val stopped = player.state.first { !it.isPlaying || it.currentTrack == second }
+                assertEquals(false, stopped.isPlaying)
+                assertEquals(queue, stopped.queue)
+                assertEquals(null, stopped.failure)
+            }
+            composeRule.runOnUiThread { player.togglePlayPause() }
+            withTimeout(20_000L) { player.state.first { it.isPlaying && it.currentTrack == second && it.positionMs > 0 } }
+        } finally {
+            scenario.moveToState(Lifecycle.State.RESUMED)
+            composeRule.runOnUiThread {
+                timer.cancel()
+                player.pause()
+            }
+            file.delete()
+        }
+        Unit
+    }
+
     private suspend fun append(track: Track): Boolean {
         val result = CompletableDeferred<Boolean>()
         composeRule.runOnUiThread { player.append(track) { result.complete(it) } }
@@ -420,12 +480,105 @@ class AppLaunchTest {
         composeRule.waitUntil(timeoutMillis = WAIT_TIMEOUT_MS) {
             composeRule.onAllNodesWithText("Ocean Song").fetchSemanticsNodes().isNotEmpty()
         }
-        val queue = player.state.value.queue
+        val queue = restoredQueue()
         composeRule.onNodeWithTag("inspect-results").performClick()
         composeRule.onNodeWithText("1 / 1 首音频已响应").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("返回").performClick()
         composeRule.onNodeWithText("Ocean Song").assertIsDisplayed()
         assertEquals(queue, player.state.value.queue)
+    }
+
+    // 覆盖更新和连续跑用例时，控制器可能正在异步恢复上一次的队列。等到恢复结束后再比较。
+    private fun restoredQueue(): List<Track> = runBlocking {
+        val expected = savedPlayback.restore()?.queue.orEmpty()
+        withTimeout(30_000L) { player.state.first { it.queue == expected } }
+        expected
+    }
+
+    private fun waitForText(value: String) {
+        composeRule.waitUntil(timeoutMillis = WAIT_TIMEOUT_MS) {
+            composeRule.onAllNodesWithText(value).fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
+    @Test
+    fun artistCheckUsesOnlySelectedSongsAndCanReturnWithoutPlayback() {
+        val queue = restoredQueue()
+        composeRule.onNodeWithTag("bili-collection").performClick()
+        composeRule.onNodeWithTag("bili-artist-周杰伦").performClick()
+        composeRule.onNodeWithTag("inspect-catalog").performClick()
+        waitForText("1 / 6 首音频已响应")
+        composeRule.onNodeWithTag("check-filter").performClick()
+        composeRule.onNodeWithText("最伟大的作品").assertIsDisplayed()
+        composeRule.onNodeWithText("说好不哭").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("返回").performClick()
+        composeRule.onNodeWithText("说好不哭").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("关闭曲目列表").performClick()
+        assertEquals(queue, player.state.value.queue)
+    }
+
+    @Test
+    fun cloudPlaylistExpandsAndChecksAcrossGroupsOnDevice() {
+        val queue = restoredQueue()
+        composeRule.onNodeWithText("搜索").performClick()
+        composeRule.onNodeWithTag("search-input").performTextInput("https://music.163.com/playlist?id=8877")
+        waitForText("周末音乐测试")
+        composeRule.onNodeWithTag("load-more-results").performClick()
+        waitForText("已载入 7 首候选，仅保存当前列表")
+        composeRule.onNodeWithTag("inspect-results").performClick()
+        waitForText("1 / 6 首音频已响应")
+        composeRule.onNodeWithTag("check-list").performScrollToKey("check-pages")
+        composeRule.onNodeWithTag("check-next").performClick()
+        waitForText("2 / 7 首音频已响应")
+        composeRule.onNodeWithTag("check-filter").performClick()
+        composeRule.onNodeWithText("Ocean 123").assertIsDisplayed()
+        composeRule.onNodeWithText("Ocean 129").assertIsDisplayed()
+        assertEquals(queue, player.state.value.queue)
+    }
+
+    @Test
+    fun publisherSeriesCanBeOpenedFromSavedSearchWithoutStartingPlayback() {
+        val item = requireNotNull(SearchBookmark.from("https://space.bilibili.com/103/lists/88?type=series", SearchSource.ALL))
+        val saved = runBlocking { searches.bookmarks.first().find { it.key == item.key } }
+        val queue = restoredQueue()
+        try {
+            composeRule.onNodeWithText("搜索").performClick()
+            composeRule.onNodeWithTag("search-input").performTextInput("UID103")
+            composeRule.waitUntil(timeoutMillis = WAIT_TIMEOUT_MS) {
+                composeRule.onAllNodes(hasTestTag("publisher-lists")).fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithTag("publisher-lists").performClick()
+            waitForText("乐队现场测试")
+            composeRule.onNodeWithText("乐队现场测试").performClick()
+            waitForText("Ocean Studio")
+            composeRule.onNodeWithTag("bookmark-search").performClick()
+            val settingsBefore = settingsBytes()
+            composeRule.onNodeWithTag("bookmark-save").performClick()
+            runBlocking { withTimeout(WAIT_TIMEOUT_MS) { searches.bookmarks.first { list -> list.any { it.key == item.key } } } }
+            assertBookmarkStorageIsSeparate(settingsBefore)
+            composeRule.onNodeWithContentDescription("清除输入").performClick()
+            waitForText("乐队现场测试")
+            composeRule.onNodeWithText("乐队现场测试").performClick()
+            waitForText("Ocean Studio")
+            composeRule.onNodeWithText("B 站").assertIsSelected()
+            composeRule.onNodeWithTag("back-lists").performClick()
+            waitForText("公开合集与系列")
+            assertEquals(queue, player.state.value.queue)
+        } finally {
+            runBlocking { searches.updateBookmark(saved ?: item, remove = saved == null) }
+        }
+    }
+
+    // 不要求模拟器预先清空数据。无论是否已有设置，保存常用搜索都不应改动备份白名单中的文件。
+    private fun settingsBytes() = composeRule.activity.applicationContext
+        .preferencesDataStoreFile("settings").takeIf { it.isFile }?.readBytes()
+
+    private fun assertBookmarkStorageIsSeparate(settingsBefore: ByteArray?) {
+        val context = composeRule.activity.applicationContext
+        val saved = context.preferencesDataStoreFile("search_bookmarks").readText()
+        assertTrue(saved.contains("乐队现场测试"))
+        assertFalse(saved.contains("search_history"))
+        assertArrayEquals(settingsBefore, settingsBytes())
     }
 
     @Test

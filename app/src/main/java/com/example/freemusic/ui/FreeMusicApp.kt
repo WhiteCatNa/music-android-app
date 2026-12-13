@@ -63,6 +63,7 @@ import com.example.freemusic.domain.model.Alternate
 import com.example.freemusic.domain.model.SearchSource
 import com.example.freemusic.domain.model.Track
 import com.example.freemusic.ui.components.BiliCollectionSheet
+import com.example.freemusic.ui.components.CatalogChecks
 import com.example.freemusic.ui.home.HomeScreen
 import com.example.freemusic.ui.home.HomeViewModel
 import com.example.freemusic.ui.library.LibraryScreen
@@ -77,6 +78,8 @@ import com.example.freemusic.ui.player.PlayerScreen
 import com.example.freemusic.ui.player.PlayerViewModel
 import com.example.freemusic.ui.player.VersionSheet
 import com.example.freemusic.ui.player.playerBackground
+import com.example.freemusic.ui.search.BookmarkActions
+import com.example.freemusic.ui.search.FindOnlineVersions
 import com.example.freemusic.ui.search.SearchScreen
 import com.example.freemusic.ui.search.SearchViewModel
 import com.example.freemusic.ui.settings.SettingsScreen
@@ -168,18 +171,9 @@ fun FreeMusicApp(
     }
 
     var collection by remember { mutableStateOf<Pair<String, List<Track>>?>(null) }
-    collection?.let { (name, tracks) ->
-        val playlists by libraryViewModel.playlists.collectAsStateWithLifecycle()
-        PlaylistDialog(
-            playlists = playlists,
-            dismiss = { collection = null },
-            initialName = name,
-            collectionSize = tracks.size,
-            create = { libraryViewModel.saveCollection(it, tracks) },
-            choose = { libraryViewModel.saveCollection(it.name, tracks, it.id) },
-        )
+    val onlineVersions: FindOnlineVersions = { song, blocked ->
+        searchViewModel.versions.find(song, blocked, localAllowed = false)
     }
-
     var catalogQuery by rememberSaveable { mutableStateOf<String?>(null) }
     SharedSearch(shared) { query ->
         adding = null
@@ -194,6 +188,9 @@ fun FreeMusicApp(
     catalogQuery?.let { initial ->
         BiliCollectionSheet(
             initialQuery = initial,
+            checks = CatalogChecks(searchViewModel.audioInspector::inspect, onlineVersions) { name, tracks ->
+                collection = name to tracks
+            },
             onSearch = { query ->
                 catalogQuery = null
                 searchViewModel.onSourceChange(SearchSource.BILIBILI)
@@ -208,6 +205,18 @@ fun FreeMusicApp(
             onAdd = { adding = it },
             onPlay = playerViewModel::play,
             dismiss = { catalogQuery = null },
+        )
+    }
+
+    collection?.let { (name, tracks) ->
+        val playlists by libraryViewModel.playlists.collectAsStateWithLifecycle()
+        PlaylistDialog(
+            playlists = playlists,
+            dismiss = { collection = null },
+            initialName = name,
+            collectionSize = tracks.size,
+            create = { libraryViewModel.saveCollection(it, tracks) },
+            choose = { libraryViewModel.saveCollection(it.name, tracks, it.id) },
         )
     }
 
@@ -288,6 +297,8 @@ fun FreeMusicApp(
                     val bili by searchViewModel.biliState.collectAsStateWithLifecycle()
 
                     SearchScreen(
+                        bookmarkActions = BookmarkActions(searchViewModel::openBookmark, searchViewModel::updateBookmark),
+                        findVersions = onlineVersions,
                         inspect = searchViewModel.audioInspector::inspect,
                         state = state,
                         searchState = searchState,
@@ -325,7 +336,7 @@ fun FreeMusicApp(
                         onBiliCatalog = { catalogQuery = state.query },
                         onHistorySelected = searchViewModel::onQueryChange,
                         onClearHistory = searchViewModel::clearHistory,
-                        onLoadMore = searchViewModel::loadMoreLocal,
+                        onLoadMore = searchViewModel::loadMore,
                         onRetry = searchViewModel::retry,
                     )
                 }
@@ -335,6 +346,9 @@ fun FreeMusicApp(
 
                     LibraryScreen(
                         state = state,
+                        inspect = searchViewModel.audioInspector::inspect,
+                        findVersions = onlineVersions,
+                        onSaveCollection = { name, tracks -> collection = name to tracks },
                         tab = libraryTab,
                         onTabChange = { libraryTab = it },
                         onClearFinished = libraryViewModel::clearFinished,
@@ -360,6 +374,7 @@ fun FreeMusicApp(
                     PlayerScreen(
                         onAlternate = findVersion,
                         traffic = playerViewModel.traffic,
+                        timer = playerViewModel.timer,
                         lyrics = lyrics,
                         onLyrics = lyricsModel::show,
                         onSeekLine = playerViewModel::seekToLine,

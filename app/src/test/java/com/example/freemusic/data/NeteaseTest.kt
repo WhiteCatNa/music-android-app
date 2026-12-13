@@ -236,6 +236,56 @@ class NeteaseTest {
     }
 
     @Test
+    fun keywordPagingCountsRawItemsAndQueriesOnlyVisibleSongDetails() = runBlocking {
+        results = """{"code":200,"result":{"songCount":31,"songs":[{"id":123,"fee":1}]}}"""
+        val first = requireNotNull(catalog.page("周董", 1).getOrNull())
+        assertTrue(first.hasMore)
+        assertTrue(first.tracks.isEmpty())
+        assertEquals("0", requests.single().url.queryParameter("offset"))
+        results = """{"code":200,"result":{"songCount":31,"songs":[{"id":123}]}}"""
+        val second = requireNotNull(catalog.page("周董", 2).getOrNull())
+        assertFalse(second.hasMore)
+        assertEquals("清风", second.tracks.single().title)
+        assertEquals("30", requests[1].url.queryParameter("offset"))
+        assertEquals("30", requests[1].url.queryParameter("limit"))
+        assertEquals("[123]", requests[2].url.queryParameter("ids"))
+        assertTrue(requests.none { it.url.encodedPath.contains("outer") })
+    }
+
+    @Test
+    fun expandsOnlyThePublicSnapshotInOrderAndNeverRequestsSuppressedTracks() = runBlocking {
+        val url = "https://music.163.com/playlist?id=12&userId=58"
+        val rows = (1..51).map { song.replace("\"id\":123", "\"id\":$it") }.toMutableList()
+        rows[0] = rows[0].replace("\"fee\":8", "\"fee\":1")
+        playlist = """{"code":200,"result":{"id":12,"name":" 夜听 ","privacy":0,"trackCount":51,
+            "tracks":[${rows.joinToString()}],"trackIds":[{"id":999}]},"privileges":[{"id":2,"pl":0}]}"""
+        val first = requireNotNull(catalog.page(url, 1).getOrNull())
+        assertTrue(first.hasMore)
+        assertEquals("夜听", first.name)
+        assertEquals((3..50).map { "netease-$it" }, first.tracks.map { it.id })
+        val next = requireNotNull(catalog.page(url, 2).getOrNull())
+        assertFalse(next.hasMore)
+        assertEquals((3..51).map { "netease-$it" }, next.tracks.map { it.id })
+        playlist = playlist.replace("\"privacy\":0", "\"privacy\":1")
+        assertTrue(catalog.page(url, 2) is Outcome.Failure)
+        assertEquals(listOf("50", "100", "100"), requests.map { it.url.queryParameter("n") })
+        assertTrue(requests.all { it.url.encodedPath == "/api/playlist/detail" && !it.url.toString().contains("userId") })
+    }
+
+    @Test
+    fun shortPlaylistAndIllegalPageNumbersDoNotCauseMoreRequests() = runBlocking {
+        val link = "https://music.163.com/playlist?id=3778678"
+        playlist = playlist.replace("\"privacy\":0", "\"privacy\":0,\"trackCount\":10000")
+        assertFalse(requireNotNull(catalog.page(link, 1).getOrNull()).hasMore)
+        for (page in listOf(-10, 0, 7, Int.MAX_VALUE)) {
+            assertTrue(requireNotNull(catalog.page(link, page).getOrNull()).tracks.isEmpty())
+        }
+        assertTrue(requireNotNull(catalog.page("https://music.163.com/song?id=123", 2).getOrNull()).tracks.isEmpty())
+        assertTrue(requireNotNull(catalog.page("晴天", 11).getOrNull()).tracks.isEmpty())
+        assertEquals(1, requests.size)
+    }
+
+    @Test
     fun artistAndTitleOutrankNamesakesButDoNotDropAlternateVersions() = runBlocking {
         val cover = song.replace("清风", "晴天")
         val primary = cover.replace("星野", "周杰伦").replace("123", "125")

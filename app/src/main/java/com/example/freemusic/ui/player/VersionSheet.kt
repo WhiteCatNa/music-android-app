@@ -60,7 +60,7 @@ internal fun VersionSheet(
     excluded: Set<String>,
     find: (Set<String>) -> Flow<VersionEvent>,
     choose: (Track) -> Unit,
-    search: () -> Unit,
+    search: (() -> Unit)?,
     dismiss: () -> Unit,
 ) {
     ModalBottomSheet(
@@ -76,9 +76,11 @@ internal fun VersionSheet(
                 choose(candidate)
                 dismiss()
             },
-            search = {
-                dismiss()
-                search()
+            search = search?.let { open ->
+                {
+                    dismiss()
+                    open()
+                }
             },
         )
     }
@@ -90,7 +92,7 @@ internal fun VersionList(
     excluded: Set<String>,
     find: (Set<String>) -> Flow<VersionEvent>,
     choose: (Track) -> Unit,
-    search: () -> Unit,
+    search: (() -> Unit)?,
 ) {
     var retry by remember { mutableIntStateOf(0) }
     val choices = remember(track.id, retry) { mutableStateListOf<VersionEvent.Candidate>() }
@@ -118,7 +120,7 @@ internal fun VersionList(
         item("heading") {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(stringResource(R.string.version_title), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-                TextButton(onClick = search) { Text(stringResource(R.string.version_manual)) }
+                if (search != null) TextButton(onClick = search) { Text(stringResource(R.string.version_manual)) }
             }
             Column(Modifier.padding(bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 Text(
@@ -127,7 +129,8 @@ internal fun VersionList(
                     overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.titleMedium,
                 )
-                Text(stringResource(R.string.version_hint), style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
+                val hint = if (search == null) R.string.check_version_hint else R.string.version_hint
+                Text(stringResource(hint), style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
             }
         }
         items(visible, key = { it.track.id }) { choice ->

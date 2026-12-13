@@ -7,8 +7,10 @@ import com.example.freemusic.data.remote.ShortLinkResolver
 import com.example.freemusic.domain.model.AppError
 import com.example.freemusic.domain.model.BiliAudioRef
 import com.example.freemusic.domain.model.BiliLink
+import com.example.freemusic.domain.model.CloudProgress
 import com.example.freemusic.domain.model.MusicShare
 import com.example.freemusic.domain.model.NeteaseLink
+import com.example.freemusic.domain.model.SearchBookmark
 import com.example.freemusic.domain.model.SearchSource
 import com.example.freemusic.domain.model.SearchState
 import com.example.freemusic.domain.model.ShortMusicLink
@@ -32,6 +34,7 @@ import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.io.IOException
 import javax.inject.Inject
 
 data class SearchUiState(
@@ -39,6 +42,7 @@ data class SearchUiState(
     val source: SearchSource = SearchSource.ALL,
     val localPermissionGranted: Boolean = false,
     val history: List<String> = emptyList(),
+    val bookmarks: List<SearchBookmark> = emptyList(),
 )
 
 internal fun SearchSource.onlyBili(text: String): Boolean = when (this) {
@@ -68,11 +72,13 @@ constructor(
         )
     private val refresh = MutableStateFlow(0)
     private var searchRevision = 0L
+    private val cloudRequests = MutableSharedFlow<CloudProgress>(extraBufferCapacity = 1)
     private val biliRequests = MutableSharedFlow<String>(extraBufferCapacity = 1)
     private val localLimit = MutableStateFlow(LocalMusicSource.DEFAULT_SEARCH_LIMIT)
     private val localPermissionGranted = MutableStateFlow(false)
 
     private val mutableHistory = MutableStateFlow<List<String>>(emptyList())
+    private val bookmarks = MutableStateFlow<List<SearchBookmark>>(emptyList())
 
     val uiState: StateFlow<SearchUiState> =
         combine(
@@ -80,8 +86,9 @@ constructor(
             source,
             localPermissionGranted,
             mutableHistory,
-        ) { currentQuery, currentSource, granted, history ->
-            SearchUiState(currentQuery, currentSource, granted, history)
+            bookmarks,
+        ) { currentQuery, currentSource, granted, history, saved ->
+            SearchUiState(currentQuery, currentSource, granted, history, saved)
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), SearchUiState())
 
     val biliState: StateFlow<BiliSearchState> = combine(query, source) { raw, mode ->
@@ -120,7 +127,7 @@ constructor(
                     filter.onlyBili(text) || ShortMusicLink.parse(text) != null ->
                         return@flatMapLatest flowOf(SearchState.Idle)
                     text.isEmpty() -> return@flatMapLatest flowOf(SearchState.Idle)
-                    else -> searchTracks.results(text, filter, granted)
+                    else -> searchTracks.results(text, filter, granted, cloudRequests)
                 }
                 results.onStart {
                     emit(SearchState.Loading)
@@ -132,9 +139,31 @@ constructor(
         viewModelScope.launch {
             searchHistoryStore.history.collect { history -> mutableHistory.value = history }
         }
+        viewModelScope.launch {
+            searchHistoryStore.bookmarks.collect { bookmarks.value = it }
+        }
     }
 
-    fun loadMoreLocal() = localLimit.update { it + LocalMusicSource.DEFAULT_SEARCH_LIMIT }
+    suspend fun updateBookmark(bookmark: SearchBookmark, remove: Boolean): Boolean = try {
+        searchHistoryStore.updateBookmark(bookmark, remove)
+    } catch (_: IOException) {
+        false
+    }
+
+    fun openBookmark(bookmark: SearchBookmark) {
+        onSourceChange(bookmark.source)
+        onQueryChange(bookmark.query)
+    }
+
+    fun loadMore() {
+        if (source.value == SearchSource.LOCAL) {
+            localLimit.update { it + LocalMusicSource.DEFAULT_SEARCH_LIMIT }
+            return
+        }
+        val results = searchState.value as? SearchState.Results ?: return
+        val request = results.cloud ?: return
+        if (results.hasMore && !request.loading && request.query == query.value.trim()) cloudRequests.tryEmit(request)
+    }
 
     fun retry() = refresh.update { it + 1 }
 

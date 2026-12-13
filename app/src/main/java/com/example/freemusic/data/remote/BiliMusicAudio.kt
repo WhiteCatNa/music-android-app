@@ -10,7 +10,7 @@ import org.json.JSONObject
 import java.io.IOException
 
 /** B 站音频区只走公开的 Web 接口。该接口 type=-1 是试听，type=1 是普通 192 kbps 音频。 */
-internal class BiliMusicAudio(private val http: OkHttpClient) {
+internal class BiliMusicAudio(private val http: OkHttpClient, private val probe: AudioProbe? = null) {
     fun resolve(song: BiliMusicRef): BiliAudioStream {
         if (!song.valid) unavailable()
         val info = metadata("song/info", song)
@@ -57,7 +57,7 @@ internal class BiliMusicAudio(private val http: OkHttpClient) {
         val count = (end - start + 1).toInt()
         val request = Request.Builder().url(url).header("Referer", song.page)
             .header("Range", "bytes=$start-$end").header("Accept-Encoding", "identity").build()
-        return http.newCall(request).execute().use { response ->
+        return http.newCall(request).executeFor(probe).use { response ->
             if (response.code in 500..599) throw ServerFailure()
             checkAudioResponse(response.code)
             val data = response.body ?: unavailable()
@@ -78,7 +78,7 @@ internal class BiliMusicAudio(private val http: OkHttpClient) {
     private fun metadata(path: String, song: BiliMusicRef): JSONObject {
         val request = Request.Builder().url("https://www.bilibili.com/audio/music-service-c/web/$path?sid=${song.number}")
             .header("Referer", song.page).header("Accept", "application/json").build()
-        return http.newCall(request).execute().use { response ->
+        return http.newCall(request).executeFor(probe).use { response ->
             checkAudioResponse(response.code)
             if (!response.isSuccessful) unavailable()
             val result = try {

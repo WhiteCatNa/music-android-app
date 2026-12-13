@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -42,11 +43,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.freemusic.R
+import com.example.freemusic.domain.model.AudioStatus
 import com.example.freemusic.domain.model.Playlist
 import com.example.freemusic.domain.model.Track
 import com.example.freemusic.ui.components.CatalogTabs
@@ -57,10 +60,13 @@ import com.example.freemusic.ui.components.MusicIcons
 import com.example.freemusic.ui.components.PlaylistButton
 import com.example.freemusic.ui.components.ResponsiveLazyColumn
 import com.example.freemusic.ui.components.albumLandscape
+import com.example.freemusic.ui.search.AudioCheckScreen
+import com.example.freemusic.ui.search.FindOnlineVersions
+import com.example.freemusic.ui.search.onlineCandidates
 import com.example.freemusic.ui.theme.LocalAppPalette
 
 @Composable
-fun LibraryScreen(
+internal fun LibraryScreen(
     state: LibraryUiState,
     localCount: Int?,
     onPlay: (Track, List<Track>) -> Unit,
@@ -78,6 +84,9 @@ fun LibraryScreen(
     playing: Boolean = false,
     onToggle: () -> Unit = {},
     onClearFinished: () -> Unit = {},
+    inspect: (suspend (Track) -> AudioStatus)? = null,
+    findVersions: FindOnlineVersions? = null,
+    onSaveCollection: (String, List<Track>) -> Unit = { _, _ -> },
 ) {
     var creating by rememberSaveable { mutableStateOf(false) }
     var deleting by remember { mutableStateOf<Playlist?>(null) }
@@ -85,8 +94,19 @@ fun LibraryScreen(
     BackHandler(enabled = selected != null) { onSelect(null) }
     val tracks = state.tracksFor(tab)
     val scheme = MaterialTheme.colorScheme
+    val list = androidx.compose.runtime.key(selected?.id, tab) { rememberLazyListState() }
+    val online = remember(tracks, tab, selected?.id) { state.reviewCandidates(tab) }
+    var checking by remember(selected?.id, tab) { mutableStateOf(emptyList<Track>()) }
+    if (checking.isNotEmpty() && inspect != null) {
+        val name = stringResource(R.string.check_save_as, selected?.name ?: stringResource(tab.title))
+        AudioCheckScreen(checking, inspect, onPlay, { checking = emptyList() }, findVersions = findVersions) {
+            onSaveCollection(name, it)
+        }
+        return
+    }
     androidx.compose.runtime.key(selected?.id, tab) {
         ResponsiveLazyColumn(
+            listState = list,
             gradient = Brush.verticalGradient(listOf(LocalAppPalette.current.backgroundGlow, scheme.background)),
             contentPadding = PaddingValues(vertical = 18.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -130,10 +150,7 @@ fun LibraryScreen(
                     item("finished-notice") { FinishedNotice(onClearFinished) }
                 }
                 item("play-all") {
-                    Button(onClick = { onPlay(tracks.first(), tracks) }) {
-                        Icon(Icons.Default.PlayArrow, null)
-                        Text(stringResource(R.string.play_all, tracks.size))
-                    }
+                    LibraryActions(tracks, onPlay, online.isNotEmpty() && inspect != null) { checking = online }
                 }
                 itemsIndexed(tracks, key = { _, t -> t.id }) { index, track ->
                     CompactTrackRow(
@@ -172,6 +189,29 @@ fun LibraryScreen(
             },
             dismissButton = { TextButton(onClick = { deleting = null }) { Text(stringResource(R.string.cancel)) } },
         )
+    }
+}
+
+private fun LibraryUiState.reviewCandidates(tab: LibraryTab): List<Track> =
+    if (tab == LibraryTab.OFFLINE && selected == null) emptyList() else tracksFor(tab).onlineCandidates()
+
+@Composable
+private fun LibraryActions(tracks: List<Track>, onPlay: (Track, List<Track>) -> Unit, canCheck: Boolean, check: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Button(onClick = { onPlay(tracks.first(), tracks) }) {
+            Icon(Icons.Default.PlayArrow, null)
+            Text(stringResource(R.string.play_all, tracks.size))
+        }
+        if (canCheck) {
+            TextButton(check, modifier = Modifier.testTag("inspect-library")) {
+                Icon(MusicIcons.Wave, null, Modifier.size(18.dp))
+                Text(stringResource(R.string.audio_check), Modifier.padding(start = 5.dp))
+            }
+        }
     }
 }
 

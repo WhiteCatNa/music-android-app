@@ -39,6 +39,8 @@ class PlaybackService : MediaSessionService() {
 
     @Inject lateinit var traffic: PlaybackTraffic
 
+    @Inject lateinit var timer: PlaybackTimer
+
     @Inject lateinit var requests: PlaybackRequests
 
     @Inject lateinit var finished: FinishedStore
@@ -89,6 +91,7 @@ class PlaybackService : MediaSessionService() {
                 }
             },
         )
+        timer.connect(player)
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
             .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, true)
             .build()
@@ -126,6 +129,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        timer.disconnect()
         mediaSession?.run {
             player.release()
             release()

@@ -15,6 +15,11 @@ internal class PlaybackCompletion(
 ) : Player.Listener {
     private var listening: Listening? = null
     private var canStart = true
+    private var pausedAtEnd = false
+
+    override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+        pausedAtEnd = !playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM
+    }
 
     override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
         if (reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION) {
@@ -32,7 +37,7 @@ internal class PlaybackCompletion(
             reset(!unavailable)
             return
         }
-        if (player.playbackState == Player.STATE_ENDED) {
+        if (pausedAtEnd || player.playbackState == Player.STATE_ENDED) {
             finish(id, player.currentPosition)
             return
         }
@@ -48,6 +53,7 @@ internal class PlaybackCompletion(
 
     private fun reset(start: Boolean) {
         listening = null
+        pausedAtEnd = false
         canStart = start
     }
 

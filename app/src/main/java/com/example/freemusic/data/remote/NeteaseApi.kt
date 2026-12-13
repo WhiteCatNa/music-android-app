@@ -13,8 +13,8 @@ interface NeteaseApi {
     suspend fun playlist(@Query("id") number: Long, @Query("n") limit: Int): ResponseBody
 
     @Streaming
-    @GET("api/search/get/web?type=1&limit=30&offset=0")
-    suspend fun search(@Query("s") query: String): ResponseBody
+    @GET("api/search/get/web?type=1")
+    suspend fun search(@Query("s") query: String, @Query("offset") offset: Int, @Query("limit") limit: Int): ResponseBody
 
     @Streaming
     @GET("api/song/detail")

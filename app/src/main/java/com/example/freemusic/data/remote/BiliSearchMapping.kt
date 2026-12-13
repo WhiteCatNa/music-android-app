@@ -80,6 +80,11 @@ internal fun JSONObject.successData(): JSONObject {
 
 internal fun JSONObject.restricted() = listOf(
     "pay",
+    "ugc_pay",
+    "arc_pay",
+    "ugc_pay_preview",
+    "no_background",
+    "interactive_video",
     "is_preview",
     "is_drm",
     "is_try",

@@ -37,9 +37,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.freemusic.R
 import com.example.freemusic.domain.model.AudioStatus
-import com.example.freemusic.domain.model.BiliAudioRef
 import com.example.freemusic.domain.model.BiliCatalog
-import com.example.freemusic.domain.model.BiliLink
 import com.example.freemusic.domain.model.DownloadState
 import com.example.freemusic.domain.model.NeteaseLink
 import com.example.freemusic.domain.model.SearchSource
@@ -65,8 +63,11 @@ private fun SearchUiState.picks(): List<Track> {
     return BiliCatalog.matches(query).map { it.track }
 }
 
+private fun SearchState.reviewTitle(remote: BiliSearchState?, query: String): String =
+    (this as? SearchState.Results)?.cloud?.name ?: remote?.collection ?: query
+
 @Composable
-fun SearchScreen(
+internal fun SearchScreen(
     state: SearchUiState,
     searchState: SearchState,
     downloadStates: Map<String, DownloadState>,
@@ -95,6 +96,8 @@ fun SearchScreen(
     onSaveCollection: (String, List<Track>) -> Unit = { _, _ -> },
     onPlayChecked: (Track, List<Track>) -> Unit = onPlay,
     resolveShort: suspend (String) -> Boolean = { false },
+    findVersions: FindOnlineVersions? = null,
+    bookmarkActions: BookmarkActions? = null,
 ) {
     val palette = LocalAppPalette.current
 
@@ -103,6 +106,7 @@ fun SearchScreen(
     val dedicated = state.source == SearchSource.BILIBILI
     val onlyBili = state.source.onlyBili(query)
     val remote = bili.visibleFor(query, state.source)
+    val browse = publisherNavigation(query, state.source.includesBili, onQueryChange)
     val available = biliTracks.isNotEmpty() || !remote?.tracks.isNullOrEmpty()
     val showStatus = !available && remote?.hasMore != true
     val list = rememberLazyListState()
@@ -111,8 +115,10 @@ fun SearchScreen(
     }
     var selection by remember(query, state.source) { mutableStateOf(emptyList<Track>()) }
     if (selection.isNotEmpty()) {
-        AudioCheckScreen(selection, inspect, onPlayChecked, { selection = emptyList() }, modifier) { tracks ->
-            onSaveCollection(query, tracks)
+        val name = searchState.reviewTitle(remote, query)
+        val reviewName = stringResource(R.string.check_save_as, name)
+        AudioCheckScreen(selection, inspect, onPlayChecked, { selection = emptyList() }, modifier, findVersions) { tracks ->
+            onSaveCollection(reviewName, tracks)
         }
         return
     }
@@ -125,7 +131,7 @@ fun SearchScreen(
         verticalArrangement = Arrangement.spacedBy(7.dp),
     ) {
         item("search-heading") {
-            SearchTitle(candidates) { selection = it }
+            SearchTitle(candidates, { BookmarkButton(state, searchState, remote, bookmarkActions) }) { selection = it }
         }
         item("search-field") {
             MusicSearchField(state.query, onQueryChange, onClearQuery, requestFocus, onFocusHandled, dedicated)
@@ -143,17 +149,16 @@ fun SearchScreen(
             item("short-link") { ShortLinkCard(state, resolveShort) }
             return@ResponsiveLazyColumn
         }
+        bookmarks(state, bookmarkActions)
         searchHints(state, searchState, recommendations, onHistorySelected, onClearHistory, onRequestLocalPermission)
         artistSuggestions(state, onQueryChange)
 
         curatedResults(biliTracks, currentId, playing, favorites, onBiliCatalog, onPlay, onFavorite, onAdd)
         if (remote != null) {
-            val link = BiliLink.parse(remote.query)
-            biliLinkHeader(link, onQueryChange)
             val matches = remote.tracks.filterNot { hit -> biliTracks.any { it.id == hit.id } }
             biliOnline(
                 remote,
-                link,
+                browse,
                 matches,
                 onlyBili,
                 biliTracks.isNotEmpty(),
@@ -245,7 +250,7 @@ fun SearchScreen(
                 }
                 if (searchState.hasMore) {
                     item("load-more") {
-                        TextButton(onClick = onLoadMore, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.load_more)) }
+                        LoadMoreResults(searchState, onLoadMore)
                     }
                 }
             }
@@ -334,7 +339,7 @@ private fun LazyListScope.searchHints(
     }
 
     val waiting = state.query.isBlank() && searchState == SearchState.Idle
-    val noSuggestions = recommendations.isEmpty() && state.history.isEmpty()
+    val noSuggestions = recommendations.isEmpty() && state.history.isEmpty() && state.bookmarks.isEmpty()
     if (state.source == SearchSource.NETEASE && state.query.isBlank()) {
         item("netease-hint") {
             EmptyStateCard(stringResource(R.string.netease_hint), stringResource(R.string.netease_note))
@@ -381,7 +386,7 @@ private fun LazyListScope.artistSuggestions(state: SearchUiState, onQueryChange:
     }
 }
 
-private fun SearchSource.labelRes(): Int = when (this) {
+internal fun SearchSource.labelRes(): Int = when (this) {
     SearchSource.ALL -> R.string.search_source_all
     SearchSource.ONLINE -> R.string.search_source_online
     SearchSource.BILIBILI -> R.string.search_source_bili
@@ -421,11 +426,35 @@ private fun MusicSearchField(
 }
 
 @Composable
+private fun LoadMoreResults(results: SearchState.Results, onLoadMore: () -> Unit) {
+    val state = results.cloud
+    val message = when {
+        state == null -> R.string.load_more
+        state.loading -> R.string.cloud_loading_more
+        state.failed -> R.string.cloud_more_retry
+        results.playlist != null -> R.string.cloud_more_playlist
+        else -> R.string.cloud_more_search
+    }
+    TextButton(
+        onClick = onLoadMore,
+        enabled = state?.loading != true,
+        modifier = Modifier.fillMaxWidth().testTag("load-more-results"),
+    ) { Text(stringResource(message)) }
+}
+
+@Composable
 private fun ResultsHeading(results: SearchState.Results, query: String, hasBili: Boolean, save: (String, List<Track>) -> Unit) {
     val playlist = results.playlist?.takeIf { it == NeteaseLink.parse(query)?.number }
-    if (playlist != null) {
-        val name = stringResource(R.string.collection_cloud, playlist)
+    if (results.tracks.isEmpty()) {
+        Text(stringResource(R.string.cloud_page_filtered), style = MaterialTheme.typography.bodyMedium)
+    } else if (playlist != null) {
+        val name = results.cloud?.name ?: stringResource(R.string.collection_cloud, playlist)
         CollectionHeading(name) { save(name, results.tracks) }
+        Text(
+            stringResource(R.string.cloud_playlist_size, results.tracks.size),
+            style = MaterialTheme.typography.bodySmall,
+            color = LocalAppPalette.current.textSecondary,
+        )
     } else {
         Text(
             stringResource(searchHeading(query, hasBili)),
@@ -433,143 +462,6 @@ private fun ResultsHeading(results: SearchState.Results, query: String, hasBili:
             style = MaterialTheme.typography.titleLarge,
         )
     }
-}
-
-private fun LazyListScope.biliLinkHeader(link: BiliLink?, search: (String) -> Unit) {
-    if (link is BiliLink.Publisher) {
-        item("publisher-section") { PublisherSection(link, search) }
-    }
-    if (link is BiliLink.Audio) {
-        item("native-audio-usage") {
-            Text(
-                stringResource(R.string.bili_native_rate),
-                style = MaterialTheme.typography.bodySmall,
-                color = LocalAppPalette.current.textSecondary,
-            )
-        }
-    }
-}
-
-@Composable
-private fun PublisherSection(link: BiliLink.Publisher, search: (String) -> Unit) {
-    val hint = when {
-        !link.audio -> R.string.bili_publisher_video_hint
-        link.keyword.isNotBlank() -> R.string.bili_publisher_audio_filter
-        else -> R.string.bili_publisher_audio_hint
-    }
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(
-            stringResource(hint),
-            modifier = Modifier.weight(1f),
-            style = MaterialTheme.typography.bodySmall,
-            color = LocalAppPalette.current.textSecondary,
-        )
-        TextButton(
-            onClick = { search(link.copy(audio = !link.audio).canonical) },
-            modifier = Modifier.testTag("publisher-switch"),
-        ) {
-            Text(stringResource(if (link.audio) R.string.bili_show_music else R.string.bili_show_audio))
-        }
-    }
-}
-
-@Composable
-private fun CollectionHeading(name: String, save: () -> Unit) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(
-            name,
-            modifier = Modifier.weight(1f).padding(vertical = 10.dp),
-            maxLines = 2,
-            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-            style = MaterialTheme.typography.titleMedium,
-        )
-        TextButton(save, modifier = Modifier.testTag("save-collection")) {
-            Text(stringResource(R.string.collection_save))
-        }
-    }
-}
-
-private fun LazyListScope.biliOnline(
-    state: BiliSearchState,
-    link: BiliLink?,
-    tracks: List<Track>,
-    dedicated: Boolean,
-    hasPicks: Boolean,
-    nextPage: () -> Unit,
-    expand: () -> Unit,
-    save: (String, List<Track>) -> Unit,
-    row: @Composable (Track) -> Unit,
-) {
-    val more = tracks.size > 3 || state.hasMore
-    if (state.fromCatalog) {
-        item("publisher-fallback") { BiliRetry(R.string.bili_publisher_fallback, nextPage) }
-    }
-    if (tracks.isNotEmpty()) {
-        item("bili-live-header") {
-            if (state.collection != null) {
-                CollectionHeading(state.collection) { save(state.collection, tracks) }
-                return@item
-            }
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    stringResource(R.string.bili_online),
-                    modifier = Modifier.weight(1f).padding(vertical = 10.dp),
-                    style = MaterialTheme.typography.titleMedium,
-                )
-                if (!dedicated && more) {
-                    TextButton(onClick = expand) { Text(stringResource(R.string.bili_more)) }
-                }
-            }
-        }
-        items(if (dedicated) tracks else tracks.take(3), key = { it.id }) { row(it) }
-    }
-    if (state.fromCatalog) return
-    item("bili-live-status") {
-        when {
-            state.loading -> Text(
-                stringResource(R.string.bili_loading),
-                style = MaterialTheme.typography.bodySmall,
-                color = LocalAppPalette.current.textSecondary,
-            )
-            state.failed -> BiliRetry(R.string.bili_search_failed, nextPage)
-            state.hasMore && (dedicated || tracks.isEmpty()) -> BiliLoadMore(tracks.isEmpty() && link != null, nextPage)
-            dedicated && tracks.isEmpty() && !hasPicks -> EmptyBiliResults(state.query, link)
-        }
-    }
-}
-
-@Composable
-private fun BiliLoadMore(noMatch: Boolean, nextPage: () -> Unit) {
-    if (noMatch) {
-        Text(stringResource(R.string.bili_page_no_match), style = MaterialTheme.typography.bodyMedium)
-    }
-    TextButton(onClick = nextPage, modifier = Modifier.fillMaxWidth().testTag("bili-more")) {
-        Text(stringResource(R.string.bili_load_more))
-    }
-}
-
-@Composable
-private fun BiliRetry(message: Int, retry: () -> Unit) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(
-            stringResource(message),
-            Modifier.weight(1f),
-            style = MaterialTheme.typography.bodyMedium,
-            color = LocalAppPalette.current.textSecondary,
-        )
-        TextButton(onClick = retry, modifier = Modifier.testTag("bili-retry")) { Text(stringResource(R.string.error_retry)) }
-    }
-}
-
-@Composable
-private fun EmptyBiliResults(query: String, link: BiliLink?) {
-    val title = when {
-        link != null -> R.string.bili_link_empty
-        BiliAudioRef.looksLikeLink(query) -> R.string.bili_link_help
-        else -> R.string.bili_no_match
-    }
-    val hint = if (link == null) R.string.bili_search_hint else R.string.bili_link_empty_hint
-    EmptyStateCard(stringResource(title), stringResource(hint))
 }
 
 @Composable

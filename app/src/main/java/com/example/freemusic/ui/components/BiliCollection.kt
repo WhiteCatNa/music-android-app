@@ -44,9 +44,12 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.freemusic.R
+import com.example.freemusic.domain.model.AudioStatus
 import com.example.freemusic.domain.model.BiliCatalog
 import com.example.freemusic.domain.model.BiliLink
 import com.example.freemusic.domain.model.Track
+import com.example.freemusic.ui.search.AudioCheckScreen
+import com.example.freemusic.ui.search.FindOnlineVersions
 import com.example.freemusic.ui.theme.LocalAppPalette
 
 @Composable
@@ -77,6 +80,12 @@ internal fun BiliCollectionEntry(onOpen: () -> Unit) {
     }
 }
 
+internal class CatalogChecks(
+    val inspect: suspend (Track) -> AudioStatus,
+    val findVersions: FindOnlineVersions,
+    val save: (String, List<Track>) -> Unit,
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun BiliCollectionSheet(
@@ -89,6 +98,7 @@ internal fun BiliCollectionSheet(
     onAdd: (Track) -> Unit,
     onPlay: (Track, List<Track>) -> Unit,
     dismiss: () -> Unit,
+    checks: CatalogChecks,
 ) {
     ModalBottomSheet(
         onDismissRequest = dismiss,
@@ -96,7 +106,7 @@ internal fun BiliCollectionSheet(
         containerColor = MaterialTheme.colorScheme.surface,
         dragHandle = null,
     ) {
-        BiliCollection(currentId, playing, favorites, onFavorite, onAdd, onPlay, dismiss, initialQuery, onSearch)
+        BiliCollection(currentId, playing, favorites, onFavorite, onAdd, onPlay, dismiss, initialQuery, onSearch, checks)
     }
 }
 
@@ -111,10 +121,28 @@ internal fun BiliCollection(
     dismiss: () -> Unit,
     initialQuery: String = "",
     onSearch: (String) -> Unit = {},
+    checks: CatalogChecks? = null,
 ) {
     var filter by rememberSaveable(initialQuery) { mutableStateOf(initialQuery) }
     val tracks = remember(filter) {
         if (filter.isBlank()) BiliCatalog.tracks else BiliCatalog.matches(filter).map { it.track }
+    }
+    var checking by remember(filter) { mutableStateOf(false) }
+    if (checking && checks != null) {
+        val name = stringResource(R.string.check_save_as, filter.ifBlank { stringResource(R.string.bili_title) })
+        AudioCheckScreen(
+            tracks,
+            checks.inspect,
+            play = { song, queue ->
+                dismiss()
+                onPlay(song, queue)
+            },
+            close = { checking = false },
+            modifier = Modifier.fillMaxHeight(0.92f),
+            findVersions = checks.findVersions,
+            save = { checks.save(name, it) },
+        )
+        return
     }
     Column(Modifier.fillMaxWidth().fillMaxHeight(0.92f).testTag("bili-library")) {
         Row(
@@ -140,8 +168,18 @@ internal fun BiliCollection(
         }
         key(filter) {
             LazyColumn(Modifier.fillMaxWidth().padding(horizontal = 16.dp).testTag("bili-list")) {
-                if (filter.isNotBlank() && tracks.isNotEmpty()) {
-                    item("publishers") { PublisherLinks(tracks, onSearch) }
+                if (tracks.isNotEmpty()) {
+                    item("publishers") {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            if (checks != null) {
+                                TextButton(onClick = { checking = true }, modifier = Modifier.testTag("inspect-catalog")) {
+                                    Icon(MusicIcons.Wave, null, modifier = Modifier.size(18.dp))
+                                    Text(stringResource(R.string.audio_check), modifier = Modifier.padding(start = 5.dp))
+                                }
+                            }
+                            if (filter.isNotBlank()) PublisherLinks(tracks, onSearch)
+                        }
+                    }
                 }
                 items(tracks, key = { it.id }) { track ->
                     TrackRow(

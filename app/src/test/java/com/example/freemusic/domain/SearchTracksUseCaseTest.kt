@@ -2,7 +2,9 @@ package com.example.freemusic.domain
 
 import com.example.freemusic.domain.model.AppError
 import com.example.freemusic.domain.model.BiliCatalog
+import com.example.freemusic.domain.model.BiliLink
 import com.example.freemusic.domain.model.BiliPage
+import com.example.freemusic.domain.model.BiliPlaylist
 import com.example.freemusic.domain.model.Outcome
 import com.example.freemusic.domain.model.SearchSource
 import com.example.freemusic.domain.model.SearchState
@@ -60,6 +62,26 @@ class SearchTracksUseCaseTest {
         assertEquals(false, pages.last().hasMore)
         coVerify(exactly = 1) { songs.searchBili("演唱", 1) }
         coVerify(exactly = 2) { songs.searchBili("演唱", 2) }
+    }
+
+    @Test
+    fun publisherListsSurviveAPageFailureAndUseSourceAndIdToMerge() = runTest {
+        val repo = mockk<MusicRepository>()
+        val query = BiliLink.Lists(55).canonical
+        val season = BiliPlaylist(BiliLink.Collection(55, 87), "第一辑", 10)
+        val series = BiliPlaylist(season.link.copy(series = true), "第一辑", 4)
+        coEvery { repo.searchBili(query, 1) } returns Outcome.Success(BiliPage(emptyList(), true, lists = listOf(season)))
+        coEvery { repo.searchBili(query, 2) } returnsMany listOf(
+            Outcome.Failure(AppError.Timeout),
+            Outcome.Success(BiliPage(emptyList(), false, lists = listOf(season, series))),
+        )
+        val clicks = flowOf(query, query, query)
+        val pages = SearchTracksUseCase(repo, mockk()).biliPages(query, clicks).toList().filterNot { it.loading }
+        assertTrue(pages[1].failed && pages[1].hasMore)
+        assertEquals(listOf(season), pages[1].lists)
+        assertEquals(listOf(season, series), pages.last().lists)
+        assertTrue(pages.last().tracks.isEmpty())
+        coVerify(exactly = 2) { repo.searchBili(query, 2) }
     }
 
     @Test

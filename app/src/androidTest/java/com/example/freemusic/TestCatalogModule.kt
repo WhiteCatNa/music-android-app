@@ -7,7 +7,11 @@ import com.example.freemusic.data.remote.searchPage
 import com.example.freemusic.data.repository.eligibleSongs
 import com.example.freemusic.di.CatalogModule
 import com.example.freemusic.domain.model.AudioStatus
+import com.example.freemusic.domain.model.BiliCatalog
+import com.example.freemusic.domain.model.BiliLink
 import com.example.freemusic.domain.model.BiliPage
+import com.example.freemusic.domain.model.BiliPlaylist
+import com.example.freemusic.domain.model.CloudPage
 import com.example.freemusic.domain.model.Outcome
 import com.example.freemusic.domain.model.Track
 import com.example.freemusic.domain.model.TrackSource
@@ -53,7 +57,10 @@ object TestCatalogModule {
 
     @Provides
     fun provideInspector(): AudioInspector = AudioInspector { track ->
-        if (track.id == "netease-123") AudioStatus.RESPONDED else AudioStatus.UNAVAILABLE
+        when (track.id) {
+            "netease-123", "netease-129", BiliCatalog.songs.first().track.id -> AudioStatus.RESPONDED
+            else -> AudioStatus.UNAVAILABLE
+        }
     }
 
     @Provides
@@ -79,8 +86,27 @@ object TestCatalogModule {
             },
         )
 
-        override suspend fun searchBili(query: String, page: Int): Outcome<BiliPage> =
-            Outcome.Success(if (query == "Ocean" && page == 1) searchFixture() else BiliPage(emptyList(), false))
+        override suspend fun cloudPage(query: String, page: Int): Outcome<CloudPage> {
+            if (query != "https://music.163.com/playlist?id=8877") return super.cloudPage(query, page)
+            val song = JSONObject(CLOUD_DETAILS).eligibleSongs().single()
+            val tracks = (123..if (page == 1) 123 else 129).map { id ->
+                song.copy(id = "netease-$id", title = "Ocean $id", streamUrl = "cloudmusic://song/$id/75000")
+            }
+            return Outcome.Success(CloudPage(tracks, page == 1, "周末音乐测试"))
+        }
+
+        override suspend fun searchBili(query: String, page: Int): Outcome<BiliPage> {
+            val link = BiliLink.Collection(103L, 88L, series = true)
+            val item = BiliPlaylist(link, "乐队现场测试", 6)
+            val result = when {
+                page != 1 -> BiliPage(emptyList(), false)
+                query == "Ocean" -> searchFixture()
+                query == BiliLink.Lists(103L).canonical -> BiliPage(emptyList(), false, lists = listOf(item))
+                query == link.canonical -> searchFixture().copy(collection = item.name)
+                else -> BiliPage(emptyList(), false)
+            }
+            return Outcome.Success(result)
+        }
     }
 
     const val CLOUD_DETAILS = """{"code":200,"songs":[{"id":123,"duration":75000,"name":"Ocean Song",

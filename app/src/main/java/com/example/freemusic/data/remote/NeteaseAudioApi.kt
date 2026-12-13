@@ -21,12 +21,14 @@ class NeteaseAudioApi @Inject constructor(private val api: NeteaseApi, client: O
     private val http = client.newBuilder().cache(null).followRedirects(false).followSslRedirects(false)
         .callTimeout(5, TimeUnit.SECONDS).build()
 
-    fun resolve(ref: NeteaseRef): String {
-        if (!ref.valid || !stillPublic(ref)) unavailable()
+    fun resolve(ref: NeteaseRef): String = resolve(ref, null)
+
+    internal fun resolve(ref: NeteaseRef, probe: AudioProbe?): String {
+        if (!ref.valid || !stillPublic(ref, probe)) unavailable()
         var url = "https://music.163.com/song/media/outer/url?id=${ref.number}.mp3".toHttpUrl()
         repeat(3) {
             val request = audioRequest(url, 0, SAMPLE_BYTES).build()
-            val sample = http.newCall(request).execute().use { response ->
+            val sample = http.newCall(request).executeFor(probe).use { response ->
                 if (response.isRedirect) {
                     url = response.redirect(url)
                     null
@@ -35,7 +37,7 @@ class NeteaseAudioApi @Inject constructor(private val api: NeteaseApi, client: O
                 }
             }
             if (sample != null) {
-                if (!isComplete(url, sample, ref.durationMs)) throw AudioAccess(AudioStatus.INCOMPLETE)
+                if (!isComplete(url, sample, ref.durationMs, probe)) throw AudioAccess(AudioStatus.INCOMPLETE)
                 return url.toString()
             }
         }
@@ -57,8 +59,8 @@ class NeteaseAudioApi @Inject constructor(private val api: NeteaseApi, client: O
         .header("Range", "bytes=$start-${start + length - 1}")
         .header("Accept-Encoding", "identity")
 
-    private fun stillPublic(ref: NeteaseRef): Boolean {
-        val info = api.check("[${ref.number}]").execute()
+    private fun stillPublic(ref: NeteaseRef, probe: AudioProbe?): Boolean {
+        val info = api.check("[${ref.number}]").also { probe?.track(it::cancel) }.execute()
         if (!info.isSuccessful) {
             info.errorBody()?.close()
             checkAudioResponse(info.code())
@@ -76,7 +78,7 @@ class NeteaseAudioApi @Inject constructor(private val api: NeteaseApi, client: O
 
     private data class Sample(val bytes: ByteArray, val total: Long, val partial: Boolean, val etag: String?)
 
-    private fun isComplete(url: HttpUrl, first: Sample, duration: Long): Boolean {
+    private fun isComplete(url: HttpUrl, first: Sample, duration: Long, probe: AudioProbe?): Boolean {
         val offset = Mp3Duration.audioOffset(first.bytes) ?: return false
         if (offset == 0 || offset + FRAME_BYTES <= first.bytes.size) {
             return Mp3Duration.matches(first.bytes, first.total, duration)
@@ -84,7 +86,7 @@ class NeteaseAudioApi @Inject constructor(private val api: NeteaseApi, client: O
         if (!first.partial || first.total < offset + FRAME_BYTES) return false
         val request = audioRequest(url, offset, FRAME_BYTES)
         first.etag?.let { request.header("If-Range", it) }
-        val sample = http.newCall(request.build()).execute().use { it.sample(offset, FRAME_BYTES) } ?: return false
+        val sample = http.newCall(request.build()).executeFor(probe).use { it.sample(offset, FRAME_BYTES) } ?: return false
         val consistent = sample.total == first.total && (first.etag == null || sample.etag == first.etag)
         return consistent && Mp3Duration.matches(sample.bytes, sample.total - offset, duration)
     }

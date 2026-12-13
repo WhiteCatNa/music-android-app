@@ -1,7 +1,5 @@
 package com.example.freemusic.ui.settings
 
-import android.content.ClipData
-import android.content.ClipboardManager
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -24,19 +22,15 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.example.freemusic.BuildConfig
 import com.example.freemusic.R
 import com.example.freemusic.data.repository.MusicSite
 import com.example.freemusic.data.repository.SourceCheck
@@ -46,6 +40,7 @@ import com.example.freemusic.player.PlaybackUsage
 import com.example.freemusic.player.dataSize
 import com.example.freemusic.settings.AppSettings
 import com.example.freemusic.settings.ThemeMode
+import com.example.freemusic.ui.components.CopyCheckReport
 import com.example.freemusic.ui.components.ResponsiveLazyColumn
 import com.example.freemusic.ui.components.SectionTitle
 import com.example.freemusic.ui.labelRes
@@ -239,21 +234,8 @@ private fun SourceCard(checks: Map<MusicSite, SourceCheck>?, inspect: () -> Unit
 
 @Composable
 private fun CopySourceReport(checks: Map<MusicSite, SourceCheck>) {
-    val context = LocalContext.current
-    var copied by remember(checks) { mutableStateOf(false) }
-    val title = stringResource(R.string.sources_title)
     val rows = MusicSite.entries.map { site -> "${site.label} · ${checks.getValue(site).summary()}" }
-    val report = (listOf("$title · ${BuildConfig.VERSION_NAME}") + rows).joinToString("\n")
-    TextButton(
-        onClick = {
-            val clipboard = context.getSystemService(ClipboardManager::class.java)
-            clipboard?.setPrimaryClip(ClipData.newPlainText(title, report))
-            copied = clipboard != null
-        },
-        modifier = Modifier.fillMaxWidth().testTag("copy-checks"),
-    ) {
-        Text(stringResource(if (copied) R.string.sources_copied else R.string.sources_copy))
-    }
+    CopyCheckReport(stringResource(R.string.sources_title), rows)
 }
 
 @Composable

@@ -10,6 +10,7 @@ import com.example.freemusic.domain.model.Track
 import com.example.freemusic.domain.model.alternate
 import com.example.freemusic.domain.repository.DownloadRepository
 import com.example.freemusic.domain.repository.LibraryRepository
+import com.example.freemusic.player.PlaybackTimer
 import com.example.freemusic.player.PlaybackTraffic
 import com.example.freemusic.player.PlayerConnection
 import com.example.freemusic.ui.UiMessage
@@ -34,6 +35,7 @@ class PlayerViewModel
 constructor(
     private val playerConnection: PlayerConnection,
     val traffic: PlaybackTraffic,
+    val timer: PlaybackTimer,
     private val downloadRepository: DownloadRepository,
     private val libraryRepository: LibraryRepository,
 ) : ViewModel() {

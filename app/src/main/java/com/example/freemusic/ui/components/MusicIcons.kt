@@ -32,6 +32,9 @@ internal object MusicIcons {
                 "M14 5V10.4C11 9.3 9 11 9 13C9 16.5 16 16.5 16 12.5V8H19V5Z",
         )
     }
+    private const val BOOKMARK = "M5 5Q5 3 7 3H17Q19 3 19 5V21L12 16L5 21Z"
+    val Bookmark by lazy { line("Bookmark", BOOKMARK) }
+    val Bookmarked by lazy { filled("Bookmarked", BOOKMARK) }
     val PlaylistAdd by lazy { line("PlaylistAdd", "M3 6H16 M3 11H12 M3 16H10 M17.5 11.5V20.5 M13 16H22", mirrored = true) }
     val QueueMusic by lazy {
         line(
@@ -49,6 +52,9 @@ internal object MusicIcons {
     }
     val MyLocation by lazy {
         line("MyLocation", "M12 2V5 M22 12H19 M12 19V22 M2 12H5 M12 5A7 7 0 1 1 11.99 5 M12 10A2 2 0 1 1 11.99 10")
+    }
+    val Timer by lazy {
+        line("Timer", "M12 5A8 8 0 1 1 11.99 5 M12 9V13L15 15 M10 2H14 M18 7L20 5")
     }
     val Shuffle by lazy {
         line("Shuffle", "M3 6C11 6 12 18 20.5 18 M18 15L21 18L18 21 M3 18Q7 18 10 14.5 M14 9.5Q17 6 21 6 M18 3L21 6L18 9")

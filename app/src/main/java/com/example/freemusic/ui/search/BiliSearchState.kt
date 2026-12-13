@@ -2,6 +2,7 @@ package com.example.freemusic.ui.search
 
 import com.example.freemusic.domain.model.BiliCatalog
 import com.example.freemusic.domain.model.BiliLink
+import com.example.freemusic.domain.model.BiliPlaylist
 import com.example.freemusic.domain.model.Outcome
 import com.example.freemusic.domain.model.Track
 import com.example.freemusic.domain.usecase.SearchTracksUseCase
@@ -19,6 +20,7 @@ data class BiliSearchState(
     val hasMore: Boolean = false,
     val collection: String? = null,
     val fromCatalog: Boolean = false,
+    val lists: List<BiliPlaylist> = emptyList(),
 )
 
 /** 只在投稿请求失败且没有已加载结果时展示本机目录。重试和翻页仍使用原始在线状态。 */
@@ -46,6 +48,7 @@ internal fun SearchTracksUseCase.biliPages(text: String, requests: Flow<String>)
                 state.copy(
                     tracks = (state.tracks + result.data.tracks).distinctBy { it.id },
                     hasMore = result.data.hasMore,
+                    lists = (state.lists + result.data.lists).distinctBy { it.link },
                     collection = state.collection?.takeIf { state.tracks.isNotEmpty() } ?: result.data.collection,
                     failed = false,
                 )

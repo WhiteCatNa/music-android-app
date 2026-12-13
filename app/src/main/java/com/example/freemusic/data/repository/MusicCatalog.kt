@@ -23,6 +23,8 @@ internal class MusicCatalog(
 ) : MusicRepository {
     override suspend fun searchNetease(query: String) = netease.search(query)
 
+    override suspend fun cloudPage(query: String, page: Int) = netease.page(query, page)
+
     override suspend fun searchBili(query: String, page: Int) = bili.search(query, page)
 
     override suspend fun getFeaturedTracks(): Outcome<List<Track>> = coroutineScope {

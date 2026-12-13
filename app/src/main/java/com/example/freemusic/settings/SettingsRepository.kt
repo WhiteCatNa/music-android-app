@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.freemusic.domain.model.SearchBookmark
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
@@ -29,6 +30,9 @@ data class AppSettings(
 )
 
 private val Context.settingsDataStore: DataStore<Preferences> by preferencesDataStore(name = "settings")
+
+// 常用搜索可能包含个人关键词，独立存放在系统备份和设备迁移的白名单之外。
+private val Context.bookmarkDataStore: DataStore<Preferences> by preferencesDataStore(name = "search_bookmarks")
 
 @Singleton
 class SettingsRepository
@@ -73,6 +77,25 @@ constructor(@ApplicationContext private val context: Context) {
 class SearchHistoryStore
 @Inject
 constructor(@ApplicationContext private val context: Context) {
+    val bookmarks: Flow<List<SearchBookmark>> =
+        context.bookmarkDataStore.data
+            .catch { error -> if (error is IOException) emit(emptyPreferences()) else throw error }
+            .map { it[KEY_BOOKMARKS].bookmarks() }
+
+    // 在同一次 edit 内去重和写入，达到上限时保留已有内容。
+    suspend fun updateBookmark(item: SearchBookmark, remove: Boolean): Boolean {
+        var changed = false
+        context.bookmarkDataStore.edit { preferences ->
+            val others = preferences[KEY_BOOKMARKS].bookmarks().filterNot { it.key == item.key }
+            val result = if (remove) others else listOf(item) + others
+            if (result.size <= SearchBookmark.LIMIT) {
+                preferences[KEY_BOOKMARKS] = result.serialize()
+                changed = true
+            }
+        }
+        return changed
+    }
+
     val history: Flow<List<String>> =
         context.settingsDataStore.data
             .catch { error -> if (error is IOException) emit(emptyPreferences()) else throw error }
@@ -100,6 +123,7 @@ constructor(@ApplicationContext private val context: Context) {
     }
 
     private companion object {
+        val KEY_BOOKMARKS = stringPreferencesKey("search_bookmarks")
         val KEY_HISTORY = stringPreferencesKey("search_history")
 
         /** 用记录分隔符而不是 JSON，含此字符的查询直接不入历史，避免解析歧义。 */

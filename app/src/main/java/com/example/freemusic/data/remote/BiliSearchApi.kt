@@ -47,6 +47,26 @@ interface BiliSearchApi {
     suspend fun menu(@Query("sid") number: Long, @Query("pn") page: Int): ResponseBody
 
     @Streaming
+    @Headers("Referer: https://space.bilibili.com/")
+    @GET("x/polymer/web-space/seasons_series_list?page_size=20")
+    suspend fun lists(@Query("mid") mid: Long, @Query("page_num") page: Int): ResponseBody
+
+    @Streaming
+    @Headers("Referer: https://space.bilibili.com/")
+    @GET("x/polymer/web-space/seasons_archives_list?page_size=20&sort_reverse=false")
+    suspend fun season(@Query("mid") mid: Long, @Query("season_id") id: Long, @Query("page_num") page: Int): ResponseBody
+
+    @Streaming
+    @Headers("Referer: https://space.bilibili.com/")
+    @GET("x/series/series")
+    suspend fun seriesInfo(@Query("series_id") id: Long): ResponseBody
+
+    @Streaming
+    @Headers("Referer: https://space.bilibili.com/")
+    @GET("x/series/archives?ps=20&only_normal=true&sort=desc")
+    suspend fun series(@Query("mid") mid: Long, @Query("series_id") id: Long, @Query("pn") page: Int): ResponseBody
+
+    @Streaming
     @GET("x/web-interface/view")
     suspend fun view(@Query("bvid") bvid: String): ResponseBody
 }

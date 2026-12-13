@@ -1,5 +1,6 @@
 package com.example.freemusic.domain.usecase
 
+import com.example.freemusic.domain.model.CloudProgress
 import com.example.freemusic.domain.model.NeteaseLink
 import com.example.freemusic.domain.model.Outcome
 import com.example.freemusic.domain.model.SearchSource
@@ -11,6 +12,8 @@ import com.example.freemusic.domain.repository.MusicRepository
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.last
@@ -49,29 +52,27 @@ constructor(
         }.distinctUntilChanged()
     }
 
-    private suspend fun dedicated(query: String, source: SearchSource): SearchState {
-        if (source == SearchSource.NETEASE) {
-            return when (val result = musicRepository.searchNetease(query)) {
-                is Outcome.Failure -> SearchState.Error(result.error, query)
-                is Outcome.Success -> {
-                    val playlist = NeteaseLink.parse(query)?.takeIf { it.playlist }?.number
-                    if (result.data.isEmpty()) SearchState.Empty(query) else SearchState.Results(result.data, playlist = playlist)
-                }
-            }
-        }
-        return when (val result = musicRepository.searchBili(query, 1)) {
-            is Outcome.Failure -> SearchState.Error(result.error, query)
-            is Outcome.Success -> SearchState.Results(result.data.tracks, result.data.hasMore)
-        }
+    private suspend fun dedicated(query: String): SearchState = when (val result = musicRepository.searchBili(query, 1)) {
+        is Outcome.Failure -> SearchState.Error(result.error, query)
+        is Outcome.Success -> SearchState.Results(result.data.tracks, result.data.hasMore)
     }
 
     /** 各音源并行请求。优先展示本机结果，随后只追加新歌曲。 */
-    fun results(query: String, source: SearchSource, localEnabled: Boolean): Flow<SearchState> = flow {
+    fun results(
+        query: String,
+        source: SearchSource,
+        localEnabled: Boolean,
+        loadCloud: Flow<CloudProgress> = emptyFlow(),
+    ): Flow<SearchState> = flow {
         coroutineScope {
             val trimmed = query.trim()
             val mode = if (source.aggregate && NeteaseLink.parse(trimmed) != null) SearchSource.NETEASE else source
-            if (mode == SearchSource.NETEASE || mode == SearchSource.BILIBILI) {
-                emit(dedicated(trimmed, mode))
+            if (mode == SearchSource.NETEASE) {
+                emitAll(musicRepository.cloudResults(trimmed, loadCloud))
+                return@coroutineScope
+            }
+            if (mode == SearchSource.BILIBILI) {
+                emit(dedicated(trimmed))
                 return@coroutineScope
             }
             val remote = if (source == SearchSource.LOCAL) null else musicRepository.searchSources(trimmed).produceIn(this)

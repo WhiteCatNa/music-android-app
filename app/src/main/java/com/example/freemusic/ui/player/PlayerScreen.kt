@@ -41,6 +41,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -61,6 +62,7 @@ import com.example.freemusic.domain.model.DownloadStatus
 import com.example.freemusic.domain.model.PlayerState
 import com.example.freemusic.domain.model.Track
 import com.example.freemusic.domain.model.alternate
+import com.example.freemusic.player.PlaybackTimer
 import com.example.freemusic.player.PlaybackTraffic
 import com.example.freemusic.player.PlaybackUsage
 import com.example.freemusic.player.dataSize
@@ -102,6 +104,7 @@ fun PlayerScreen(
     onSeekLine: (Long) -> Unit = {},
     onAlternate: (Alternate) -> Unit = {},
     traffic: PlaybackTraffic? = null,
+    timer: PlaybackTimer? = null,
 ) {
     val track = playerState.currentTrack
     if (track == null) {
@@ -184,7 +187,7 @@ fun PlayerScreen(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(gap, Alignment.CenterVertically),
                     ) {
-                        item("heading") { SongHeader(track, onCollapse) { details = true } }
+                        item("heading") { SongHeader(track, onCollapse, timer) { details = true } }
                         if (!wide) {
                             item("art") { artwork() }
                         }
@@ -261,13 +264,13 @@ fun PlayerScreen(
 private val PlayerState.recoveryHeight get() = if (failure != null) 52.dp else 0.dp
 
 @Composable
-private fun SongHeader(track: Track, collapse: () -> Unit, details: () -> Unit) {
+private fun SongHeader(track: Track, collapse: () -> Unit, timer: PlaybackTimer?, details: () -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = collapse) {
             Icon(Icons.Default.KeyboardArrowDown, stringResource(R.string.player_minimize), Modifier.size(30.dp))
         }
         Column(
-            Modifier.weight(1f).clickable(onClick = details).padding(horizontal = 4.dp),
+            Modifier.weight(1f).clickable(onClick = details).padding(horizontal = 4.dp).centerTitle(timer != null),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text(
@@ -285,7 +288,22 @@ private fun SongHeader(track: Track, collapse: () -> Unit, details: () -> Unit) 
                 color = DarkColors.onSurface.copy(alpha = 0.8f),
             )
         }
+        if (timer != null) SleepButton(timer, track.id)
         IconButton(onClick = details) { Icon(Icons.Default.MoreVert, stringResource(R.string.player_details)) }
+    }
+}
+
+// 右侧比左侧多一个 48 dp 的定时按钮。标题短时仍对齐唱片中心，标题长时可以使用左侧余量。
+private fun Modifier.centerTitle(timer: Boolean): Modifier = if (!timer) {
+    this
+} else {
+    layout { child, bounds ->
+        val title = child.measure(bounds.copy(minWidth = 0))
+        val width = maxOf(bounds.minWidth, title.width)
+        val extra = width - title.width
+        layout(width, title.height) {
+            title.placeRelative(minOf(extra, extra / 2 + 24.dp.roundToPx()), 0)
+        }
     }
 }
 

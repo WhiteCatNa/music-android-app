@@ -12,6 +12,14 @@ sealed interface BiliLink {
         override val canonical get() = "UID$mid" + (if (audio) "/au" else "") + (if (keyword.isEmpty()) "" else " $keyword")
     }
 
+    data class Lists(val mid: Long) : BiliLink {
+        override val canonical get() = "https://space.bilibili.com/$mid/lists"
+    }
+
+    data class Collection(val mid: Long, val id: Long, val series: Boolean = false) : BiliLink {
+        override val canonical get() = "${Lists(mid).canonical}/$id?type=" + if (series) "series" else "season"
+    }
+
     data class Audio(val number: Long, val menu: Boolean) : BiliLink {
         override val canonical get() = (if (menu) "am" else "au") + number
     }
@@ -30,6 +38,10 @@ sealed interface BiliLink {
         private val publisher = Regex("""(?:https?://)?space\.bilibili\.com/([1-9][0-9]{0,17})(?:/(?:upload/)?(video|audio))?/?""")
         private val uid = Regex("""(?i)UID([1-9][0-9]{0,17})(/au)?(?:\s+([^?/#:&\r\n]{1,80}))?""")
         private val audio = Regex("""(?i)(?:(?:https?://)?(?:www\.|m\.)?bilibili\.com/audio/)?(au|am)([1-9][0-9]{0,17})/?""")
+        private val lists = Regex("""(?:https?://)?space\.bilibili\.com/([1-9][0-9]{0,17})/lists(?:/([1-9][0-9]{0,17}))?/?""")
+        private val channel =
+            Regex("""(?:https?://)?space\.bilibili\.com/([1-9][0-9]{0,17})/channel/(collection|series)detail/?""")
+        private val seriesList = Regex("""(?:https?://)?(?:www\.)?bilibili\.com/list/([1-9][0-9]{0,17})/?""")
         private val numericId = Regex("[1-9][0-9]{0,17}")
 
         fun parse(text: String): BiliLink? {
@@ -49,8 +61,29 @@ sealed interface BiliLink {
                 bvid != null -> videoLink(bvid, fields)
                 folderId != null -> Favorites(folderId.toLong())
                 space.matches(path) -> fields.singleField("fid")?.takeIf(numericId::matches)?.let { Favorites(it.toLong()) }
-                else -> null
+                else -> collectionLink(path, fields)
             }
+        }
+
+        private fun collectionLink(path: String, fields: List<String>): BiliLink? {
+            val types = fields.filter { it.substringBefore('=') == "type" }
+            val current = lists.matchEntire(path)?.groupValues
+            if (current != null) {
+                val mid = current[1].toLong()
+                val id = current[2].toLongOrNull()
+                val kind = if (types.isEmpty()) "season" else types.singleField("type")
+                val valid = kind == "season" || kind == "series"
+                return when {
+                    !valid || fields.any { it.substringBefore('=') == "sid" } -> null
+                    id == null -> Lists(mid)
+                    else -> Collection(mid, id, kind == "series")
+                }
+            }
+            val old = channel.matchEntire(path)?.groupValues ?: seriesList.matchEntire(path)?.groupValues ?: return null
+            val sid = fields.singleField("sid")?.takeIf(numericId::matches)?.toLong() ?: return null
+            val series = old.getOrNull(2) != "collection"
+            val expected = if (series) "series" else "season"
+            return Collection(old[1].toLong(), sid, series).takeIf { types.isEmpty() || types.singleField("type") == expected }
         }
 
         private fun videoLink(bvid: String, fields: List<String>): Video? {

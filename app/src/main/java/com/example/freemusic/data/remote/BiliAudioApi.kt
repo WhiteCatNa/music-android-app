@@ -37,10 +37,10 @@ class BiliAudioApi @Inject constructor(client: OkHttpClient) {
     private var keyExpires = 0L
 
     @Synchronized
-    private fun webKey(song: BiliAudioRef): String {
+    private fun webKey(song: BiliAudioRef, probe: AudioProbe?): String {
         val now = System.nanoTime()
         signingKey?.takeIf { now < keyExpires }?.let { return it }
-        val key = request("web-interface/nav", song).webKey()
+        val key = request("web-interface/nav", song, probe).webKey()
         signingKey = key
         keyExpires = now + TimeUnit.MINUTES.toNanos(15)
         return key
@@ -48,34 +48,36 @@ class BiliAudioApi @Inject constructor(client: OkHttpClient) {
 
     // 在 Media3 的加载线程调用。播放清单可能含有视频地址，只有 dash.audio 可以交给播放器。
     @Throws(IOException::class)
-    fun resolve(song: BiliSource): BiliAudioStream = when (song) {
-        is BiliAudioRef -> resolveVideo(song)
-        is BiliMusicRef -> BiliMusicAudio(http).resolve(song)
+    fun resolve(song: BiliSource): BiliAudioStream = resolve(song, null)
+
+    internal fun resolve(song: BiliSource, probe: AudioProbe?): BiliAudioStream = when (song) {
+        is BiliAudioRef -> resolveVideo(song, probe)
+        is BiliMusicRef -> BiliMusicAudio(http, probe).resolve(song)
     }
 
-    private fun resolveVideo(song: BiliAudioRef): BiliAudioStream {
+    private fun resolveVideo(song: BiliAudioRef, probe: AudioProbe?): BiliAudioStream {
         val curated = BiliCatalog.byId[song.id]
         if (!song.valid || (curated != null && curated.ref != song)) unavailable()
-        val info = request("web-interface/view?bvid=${song.bvid}", song)
+        val info = request("web-interface/view?bvid=${song.bvid}", song, probe)
         if (info.restricted()) unavailable(AudioStatus.RESTRICTED)
         if (!info.permitsAudio(song.bvid) || info.optJSONObject("owner")?.optLong("mid") != song.publisherId) unavailable()
         val cid = info.songCid(song, curated != null)
         val fields = mapOf("bvid" to song.bvid, "cid" to cid.toString(), "fnval" to "16", "fnver" to "0")
-        val key = webKey(song)
+        val key = webKey(song, probe)
         val parameters = webParameters(fields, key, System.currentTimeMillis() / 1000)
         val query = parameters.entries.joinToString("&") { "${it.key}=${it.value}" }
-        val data = request("player/wbi/playurl?$query", song)
+        val data = request("player/wbi/playurl?$query", song, probe)
         val seconds = if (song.part == null) maxOf(info.optInt("duration"), song.seconds) else song.seconds
         return audioOnly(data, seconds)
     }
 
-    private fun request(path: String, song: BiliAudioRef): JSONObject {
+    private fun request(path: String, song: BiliAudioRef, probe: AudioProbe?): JSONObject {
         val request = Request.Builder()
             .url("https://api.bilibili.com/x/$path")
             .header("Referer", song.page)
             .header("Accept", "application/json")
             .build()
-        return http.newCall(request).execute().use { response ->
+        return http.newCall(request).executeFor(probe).use { response ->
             checkAudioResponse(response.code)
             if (!response.isSuccessful) unavailable()
             val source = response.body?.source() ?: unavailable()
