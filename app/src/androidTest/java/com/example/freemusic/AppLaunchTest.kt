@@ -1,7 +1,9 @@
 package com.example.freemusic
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelected
@@ -553,8 +555,15 @@ class AppLaunchTest {
             waitForText("Ocean Studio")
             composeRule.onNodeWithTag("bookmark-search").performClick()
             val settingsBefore = settingsBytes()
-            composeRule.onNodeWithTag("bookmark-save").performClick()
-            runBlocking { withTimeout(WAIT_TIMEOUT_MS) { searches.bookmarks.first { list -> list.any { it.key == item.key } } } }
+            composeRule.onNodeWithTag("bookmark-save").assertIsDisplayed().assertIsEnabled().performClick()
+            // 保存操作在 Compose 作用域运行。先让测试时钟推进到对话框关闭、书签图标更新，再读磁盘。
+            composeRule.waitUntil(timeoutMillis = WAIT_TIMEOUT_MS) {
+                composeRule.onAllNodes(hasTestTag("bookmark-save")).fetchSemanticsNodes().isEmpty() &&
+                    composeRule.onAllNodes(hasTestTag("bookmark-search") and hasContentDescription("编辑常用搜索"))
+                        .fetchSemanticsNodes().isNotEmpty()
+            }
+            val result = runBlocking { searches.bookmarks.first().singleOrNull { it.key == item.key } }
+            assertEquals(item.rename("乐队现场测试"), result)
             assertBookmarkStorageIsSeparate(settingsBefore)
             composeRule.onNodeWithContentDescription("清除输入").performClick()
             waitForText("乐队现场测试")
