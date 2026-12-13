@@ -47,7 +47,20 @@
 
 ## 验证情况
 
+[GitHub Actions 的四个 Android 版本和构建检查](https://github.com/WhiteCatNa/music-android-app/actions/runs/49077272961)全部通过。可用[这次测试的代码](https://github.com/WhiteCatNa/music-android-app/commit/ea5da06e5302fc5c6284883d0c8d53873e4f9a1f)复查。
+
+| 模拟器系统 | API | 设备测试结果 |
+| --- | --- | --- |
+| Android 8.0 | 26 | [25 项通过](https://github.com/WhiteCatNa/music-android-app/actions/runs/49077272961/job/150964058610) |
+| Android 10 | 29 | [25 项通过](https://github.com/WhiteCatNa/music-android-app/actions/runs/49077272961/job/150964058619) |
+| Android 13 | 33 | [25 项通过](https://github.com/WhiteCatNa/music-android-app/actions/runs/49077272961/job/150964058655) |
+| Android 15 | 35 | [25 项通过](https://github.com/WhiteCatNa/music-android-app/actions/runs/49077272961/job/150964058536) |
+
+四个系统运行同一套用例。设备上的播放器实际解码了静音测试音频，覆盖拖动进度、断流恢复、完整播放以及切到后台后播完一首暂停。网络响应使用测试数据。设备测试会在保存常用搜索前后逐字节比较设置文件，确认书签只写入独立文件。
+
 本地 35 组共 245 项 JVM 测试通过，含模拟网络响应与 Compose 界面测试。ktlint、detekt、Android Lint、Debug 和混淆 Release 构建均通过。测试涵盖合集归属不符、受限投稿、翻页去重与重试、没有及时退出的网络调用、检测摘要隐私及定时暂停。
+
+### 联网快测
 
 <p>
   <img src="screenshots/1.10.0-jay-share.png" width="32%" alt="分享《最伟大的作品》的 B 站链接后，显示已收录的同名作品">
@@ -56,12 +69,30 @@
 
 这两张图来自同一台 Android 8.0 云端模拟器，底部保留的是测试队列。通过系统分享打开作品时，App 定位到周杰伦《最伟大的作品》，没有自动播放或打开外部页面。手动点「检测音轨」后，这次请求连接超时。模拟器从显示检测中到显示超时约 19 秒，包含界面刷新开销。此结果无法验证中国大陆网络下的整曲播放。
 
+独立检测工具在同一台模拟器上找到了本次的调试版，内置静音 AAC 样本通过了 3 秒解码。B 站搜索未成功，杰威尔音乐的投稿、合集和指定音轨请求超时。网易云未能读取搜索结果和公开热歌榜。Audius、Jamendo 也没有取到搜索结果。仅凭这次云端测试，无法区分国内手机上的网络可达性与平台限制。
+
 要在自己的网络上核对一首歌，可以先用「设置 → 音源检测」，再搜索作品编号，打开检测有响应的版本试听。播放到结尾后可从「资料库 → 听完」查看记录。要反馈检测结果，可点「复制原曲检测摘要」，无需分享播放历史或系统日志。
+
+### 断网时的实际界面
+
+<p>
+  <img src="screenshots/1.10.0-offline-artist.png" width="30%" alt="杰威尔音乐的公开投稿查不到时仍可浏览本机精选">
+  <img src="screenshots/1.10.0-offline-lists.png" width="30%" alt="合集页显示网络失败与重试，没有保留上一页的歌">
+  <img src="screenshots/1.10.0-offline-audio-return.png" width="30%" alt="从合集返回后保留音频投稿的筛选条件">
+</p>
+
+这三张图来自临时签名的混淆版，底部是本机测试队列。在模拟器确认没有默认网络后分享杰威尔音乐的投稿账号，页面展示已收录的曲目，同时提示播放仍需联网。点「看合集」进入独立列表，网络失败时显示重试。系统返回键能恢复投稿页。从「音频投稿」进入合集再点「返回投稿」，搜索框仍是 `UID1745584728/au`，没有混入视频投稿。
+
+### 公开历史样本
+
+从本次源码副本额外执行了 26 次离线回放，Android 13、14 的 Robolectric 环境各 13 次。两份[历史播放清单](https://github.com/ILoveScratch2/bilibili-api-collect-new/blob/bee4521ead2aa3699d0c77455616101a241c123f/docs/video/videostream_url.md)分别有 8 路和 15 路视频，各 3 路音频。应用均选中编号 30216 的独立 AAC 音轨，备用地址也指向音频。仅剩视频、标为试听或受限时不播放。
+
+其余样本包括[音频投稿和公开收藏夹](release-1.9.2.md#用历史接口样本核对选流)及合集目录。公开合集里非音乐内容被排除，系列所属账号不符时停止读取。样本只用于复查解析规则，不访问历史媒体地址。这 26 次回放单独统计。
 
 ## 更新说明
 
 使用随本次交付提供的 `FreeMusic-1.10.0-debug.apk`。已安装同一签名的 1.9.2 调试版时可直接覆盖更新。遇到签名冲突，先保留原应用并核对签名，卸载可能清除手机上的收藏、歌单和播放记录。GitHub Actions 在不同运行环境构建的调试包可能使用不同的密钥。
 
-本次交付的调试包名为 `io.github.freemusic.debug`。签名证书的 SHA-256 指纹为 `8832ab698af3d7e88ae89568bef801ff9e334963c39d6cea4c9c6516d1f46c54`。
+本次交付的调试包名为 `io.github.freemusic.debug`，文件的 SHA-256 为 `c9a301768c58a58d8954038009206e2933bb4952759cae2a59a8f210bd636a8a`。签名证书的 SHA-256 指纹为 `8832ab698af3d7e88ae89568bef801ff9e334963c39d6cea4c9c6516d1f46c54`。
 
 公开列表响应结构参考[哔哩哔哩合集与系列接口资料](https://github.com/ILoveScratch2/bilibili-api-collect-new/blob/bee4521ead2aa3699d0c77455616101a241c123f/docs/video/collection.md)。该资料由社区维护，平台页面和接口可能发生变动。

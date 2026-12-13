@@ -11,7 +11,7 @@
 
 上图为 Compose 测试画面，普通音频使用虚构歌曲和示例平台标记。实际搜索结果取决于音乐服务、地区和网络。另见[小屏续播](docs/screenshots/small.png)、[小屏播放页](docs/screenshots/player-small.png)及[播放队列](docs/screenshots/queue.png)。
 
-[1.10.0 更新与测试记录](docs/release-1.10.0.md) · [常用搜索](docs/screenshots/1.10.0-bookmarks.png) · [查看合集](docs/screenshots/1.10.0-public-lists.png) · [定时暂停](docs/screenshots/1.10.0-timer-player.png) · [1.9.2 更新记录](docs/release-1.9.2.md) · [按发布者找歌](docs/screenshots/publisher.png) · [音频投稿](docs/screenshots/publisher-audio.png) · [保存公开歌单](docs/screenshots/collection.png) · [换一个版本](docs/screenshots/versions.png) · [听完记录](docs/screenshots/finished.png) · [1.9 更新记录](docs/release-1.9.md)
+[1.10.0 更新与测试记录](docs/release-1.10.0.md) · [四版本测试](https://github.com/WhiteCatNa/music-android-app/actions/runs/49077272961) · [常用搜索](docs/screenshots/1.10.0-bookmarks.png) · [查看合集](docs/screenshots/1.10.0-public-lists.png) · [定时暂停](docs/screenshots/1.10.0-timer-player.png) · [1.9.2 更新记录](docs/release-1.9.2.md) · [按发布者找歌](docs/screenshots/publisher.png) · [音频投稿](docs/screenshots/publisher-audio.png) · [保存公开歌单](docs/screenshots/collection.png) · [换一个版本](docs/screenshots/versions.png) · [听完记录](docs/screenshots/finished.png) · [1.9 更新记录](docs/release-1.9.md)
 
 ## 快速开始
 
